@@ -228,13 +228,22 @@ def _yoga_links(planet: str, yogas: list[str], chart: NormalizedChart) -> list[s
 
 
 def _activation_strength(
-    maha_is_sig: bool, antar_is_sig: bool,
+    maha_role: str | None, antar_role: str | None,
     maha_fn: str, antar_fn: str,
 ) -> str:
-    if maha_is_sig and antar_is_sig:
+    """Grade how strongly the running period activates the topic, by significator ROLE.
+
+    lord/karaka periods activate decisively; a mere main-house occupant activates mildly.
+    A functional-malefic lord still activates (with friction — the timing text says so),
+    but a period whose lords touch the topic only weakly must NOT read as activating:
+    that over-breadth made every period 'activating' for every chart."""
+    if maha_role and antar_role:
         return "strong"
-    if maha_is_sig or antar_is_sig:
+    active = antar_role or maha_role
+    if active in ("lord", "karaka"):
         return "moderate"
+    if active == "occupant":
+        return "weak" if (antar_fn == "malefic" or maha_fn == "malefic") else "moderate"
     return "weak"
 
 
@@ -513,12 +522,23 @@ def get_significators(
             seen_planets.add(planet)
 
     # --- 5. Dasha activation ---
+    # CORE significators only: lords of the topic houses, karakas, and occupants of the
+    # MAIN house. Aspectors and secondary-house occupants are deliberately excluded — with
+    # them, 6-8 of 9 planets qualified and nearly every period for every chart read as
+    # "activating the topic", which is the definition of a generic timing read.
     maha = rule_result.active_dasha.get("maha", "")
     antar = rule_result.active_dasha.get("antar", "")
-    all_significators = {f.planet for f in factors} | set(karaka_planets)
+    core_roles: dict[str, str] = {}
+    for f in factors:
+        if "lord" in f.role:
+            core_roles.setdefault(f.planet, "lord")
+    for k in karaka_planets:
+        core_roles.setdefault(k, "karaka")
+    for p in planets_in_topic_houses.get(main_house, []):
+        core_roles.setdefault(p, "occupant")
 
-    maha_is_sig = maha in all_significators or maha in [rule_result.house_lords.get(h) for h in primary_houses]
-    antar_is_sig = antar in all_significators or antar in [rule_result.house_lords.get(h) for h in primary_houses]
+    maha_is_sig = maha in core_roles
+    antar_is_sig = antar in core_roles
     maha_fn = functional.get(maha, "unknown")
     antar_fn = functional.get(antar, "unknown")
 
@@ -531,7 +551,9 @@ def get_significators(
         antar_is_significator=antar_is_sig,
         maha_functional_nature=maha_fn,
         antar_functional_nature=antar_fn,
-        activation_strength=_activation_strength(maha_is_sig, antar_is_sig, maha_fn, antar_fn),
+        activation_strength=_activation_strength(
+            core_roles.get(maha), core_roles.get(antar), maha_fn, antar_fn
+        ),
     )
 
     # --- 6. Filter relevant yogas and doshas ---

@@ -33,7 +33,28 @@ def run_rule_engine(chart: NormalizedChart) -> RuleEngineResult:
     house_lords = {n: SIGN_RULERS.get(h.sign, "Unknown") for n, h in chart.houses.items()}
     aspects = get_aspects_by_planet(chart)
     aspecting: dict[int, list[str]] = {h: planets_aspecting_house(chart, h) for h in range(1, 13)}
-    functional = FUNCTIONAL_NATURE_BY_LAGNA.get(chart.lagna_sign, {})
+    functional = dict(FUNCTIONAL_NATURE_BY_LAGNA.get(chart.lagna_sign, {}))
+    # Rahu/Ketu take the functional nature of the strongest influence on them: a co-tenant
+    # planet first (conjunction dominates), else the lord of the sign they occupy (dispositor).
+    # The per-lagna tables can't encode this — it is chart-specific. Without it the nodes are
+    # forever "unknown" and default to malefic everywhere, e.g. Rahu aspecting the 10th read
+    # as afflicting even when its dispositor is the chart's yogakaraka.
+    for node in ("Rahu", "Ketu"):
+        pos = chart.planets.get(node)
+        if pos is None or node in functional:
+            continue
+        cotenants = [
+            name for name, p in chart.planets.items()
+            if p.house == pos.house and name not in ("Rahu", "Ketu")
+        ]
+        # Tightest conjunction dominates when several planets share the node's house.
+        proxy = (
+            min(cotenants, key=lambda n: abs(chart.planets[n].longitude - pos.longitude))
+            if cotenants else SIGN_RULERS.get(pos.sign, "")
+        )
+        nature = functional.get(proxy, "unknown")
+        if nature != "unknown":
+            functional[node] = nature
     dig_bala = [
         name for name, pos in chart.planets.items()
         if DIG_BALA_HOUSES.get(name) == pos.house

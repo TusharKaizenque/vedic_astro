@@ -71,6 +71,7 @@ class TopicAssessment:
     sav_band: str = ""              # strong | average | weak
     varga: str = ""                 # relevant divisional chart (D9, D10, ...)
     varga_notes: list[str] = field(default_factory=list)
+    thin_evidence: bool = False     # low total evidence mass — verdict must read tentative
 
 
 def _role_weight(role: str) -> float:
@@ -79,6 +80,16 @@ def _role_weight(role: str) -> float:
         if all(part in role_l for part in required):
             return weight
     return 0.5
+
+
+def _is_weak_dignity(factor: SignificatorFactor) -> bool:
+    """Weak by dignity itself: uncancelled debilitation, or combustion without a strong
+    dignity to offset it — mirrors the significator engine's is_weak test."""
+    dignity = factor.dignity or ""
+    strong = any(d in dignity for d in ("exalted", "moolatrikona", "own sign"))
+    return ("debilitated" in dignity and not factor.neecha_bhanga) or (
+        "combust" in dignity and not strong
+    )
 
 
 def _weight_factor(factor: SignificatorFactor, strengths: dict[str, PlanetStrength]) -> WeightedFactor:
@@ -90,6 +101,13 @@ def _weight_factor(factor: SignificatorFactor, strengths: dict[str, PlanetStreng
     if factor.kind == "supporting":
         signed = magnitude
     elif factor.kind == "afflicting":
+        # A factor afflicting BECAUSE the planet itself is weak (debilitated/combust lord or
+        # karaka) must weigh MORE as it gets weaker, not less — strength-proportional weighting
+        # made a debilitated 10th lord the quietest voice in a career verdict, the exact
+        # inversion of its diagnostic value. Affliction-through-malice (functional/natural
+        # malefic influence) stays strength-proportional: a strong malefic afflicts harder.
+        if _is_weak_dignity(factor):
+            magnitude = rw * (1.0 - strength)
         signed = -magnitude
     else:
         signed = 0.0
@@ -217,6 +235,12 @@ def assess_topic(
 
     denom = support_score + afflict_score
     margin = round((support_score - afflict_score) / denom, 3) if denom > 0 else 0.0
+    # Evidence-mass gating: a normalized margin treats one weak factor (0.15 vs 0) as a
+    # perfect 1.0 "favourable" — thin-evidence charts got the MOST extreme verdicts. Shrink
+    # the margin toward 0 by the total evidence mass so direction requires real testimony.
+    _EVIDENCE_PRIOR = 0.8
+    margin = round(margin * denom / (denom + _EVIDENCE_PRIOR), 3)
+    thin_evidence = denom < 0.8
 
     # Yogas/doshas corroborate the structural reading — but are CAPPED so they can't single-
     # handedly flip a verdict against the lord/karaka margin (e.g. 3 career yogas would
@@ -235,8 +259,11 @@ def assess_topic(
         sav_adj = 0.08 if sav_b == "strong" else -0.08 if sav_b == "weak" else 0.0
 
     # --- Phase D corroboration: varga (D-9/D-10/...) cross-check ---
+    # The divisional chart is the most degree-sensitive, person-specific signal in the
+    # pipeline (D9/D10 sign flips every ~3°) — each confirmed/contradicted significator
+    # counts, capped so the varga corroborates rather than overrules the Rasi.
     varga_notes, varga_net = _varga_cross_check(significators)
-    varga_adj = 0.05 * max(-1, min(1, varga_net))
+    varga_adj = max(-0.12, min(0.12, 0.04 * varga_net))
 
     adjusted_margin = round(margin + yoga_boost - dosha_drag + sav_adj + varga_adj, 3)
 
@@ -299,6 +326,7 @@ def assess_topic(
         sav_band=sav_b,
         varga=significators.relevant_varga,
         varga_notes=varga_notes,
+        thin_evidence=thin_evidence,
     )
 
 
@@ -349,6 +377,11 @@ def format_assessment_for_prompt(assessment: TopicAssessment) -> str:
         f"Direction: {a.direction.upper()}  |  Confidence: {a.confidence}",
         f"{_balance_phrase(a)}.",
     ]
+    if a.thin_evidence:
+        lines.append(
+            "NOTE: the evidence base for this topic is THIN (few strong testimonies either "
+            "way) — present the reading as a tendency, not a firm verdict."
+        )
     if a.dominant_supporting:
         lines.append("Dominant supporting factors:")
         for w in a.dominant_supporting:

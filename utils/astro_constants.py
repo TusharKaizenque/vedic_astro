@@ -132,7 +132,10 @@ TOPIC_HOUSE_MAP = {
 TOPIC_AFFLICTING_HOUSES: dict[str, list[int]] = {
     "career":   [6, 8, 12],
     "marriage": [6, 8, 12],
-    "children": [5],
+    # Progeny is afflicted by the dusthanas — NOT by the 5th itself: the 5th lord or Jupiter
+    # placed IN the 5th is classically among the strongest pro-children placements, and the
+    # old [5] marked exactly those as afflicting.
+    "children": [6, 8, 12],
     "health":   [6, 8],
     "finance":  [8, 12],
     "property": [8, 12],

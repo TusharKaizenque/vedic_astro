@@ -61,21 +61,36 @@ def _assess(chart, topic):
 
 def test_golden_career_verdict(golden_chart):
     a = _assess(golden_chart, "career")
-    # Saturn (10th & 11th lord) is now ONE neutral primary factor (not double-counted as a
-    # spurious afflicter), and the yoga boost is capped — so career lands MIXED with LOW
-    # confidence (the main significator is neutral), just under the favourable threshold.
-    assert a.direction == "mixed"
-    assert a.confidence == "low"
+    # Calibration lock (see commit "Verdict calibration"): Rahu conjunct Jupiter (0.95° in
+    # the 3rd) now inherits Jupiter's functional-benefic nature instead of defaulting to
+    # malefic, flipping its 11th-house aspect from afflicting to supporting; with the SAV-
+    # strong 10th and capped yoga boost the career verdict lands FAVOURABLE. The Ketu–Ketu
+    # dasha correctly reads as NOT activating career (tightened core-significator test).
+    assert a.direction == "favourable"
     assert a.sav_primary_house == 30          # 10th house Sarvashtakavarga
     assert a.sav_band == "strong"
-    assert [w.planet for w in a.dominant_supporting] == ["Sun", "Mars", "Jupiter"]
+    # Rahu (friendly sign, functionally benefic via the Jupiter conjunction) outranks
+    # enemy-sign Jupiter by strength among the supporters.
+    assert [w.planet for w in a.dominant_supporting] == ["Sun", "Mars", "Rahu"]
     assert [w.planet for w in a.dominant_afflicting] == ["Venus", "Mercury"]  # Saturn no longer here
     assert "Venus" in a.key_tension
+    assert not a.thin_evidence                # dense chart — evidence gate must not fire
 
 
 def test_golden_career_margin_stable(golden_chart):
     a = _assess(golden_chart, "career")
-    assert a.margin == pytest.approx(0.197, abs=0.001)
+    assert a.margin == pytest.approx(0.415, abs=0.001)
+
+
+def test_golden_career_dasha_not_activating(golden_chart):
+    # Ketu MD/AD: Ketu is neither a career-house lord, karaka, nor 10th-house occupant —
+    # the tightened activation test must say so instead of the old near-universal "strong".
+    rules = run_rule_engine(golden_chart)
+    intent = IntentResult(intent=IntentCategory.TOPIC_READING,
+                          entities=IntentEntities(topics=["career"]))
+    sig = get_significators(intent, golden_chart, rules, topic="career")
+    assert sig.dasha_activation.activation_strength == "weak"
+    assert not sig.dasha_activation.maha_is_significator
 
 
 def test_golden_house_lord_not_double_counted(golden_chart):
