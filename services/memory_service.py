@@ -1,10 +1,11 @@
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from config import settings
 from database.mongodb import (
-    conversations_collection, session_summaries_collection, user_memory_collection,
+    conversations_collection, get_db, session_summaries_collection, user_memory_collection,
 )
 from models.memory import SessionSummary, UserLifeEvent, UserMemoryDocument
 from services.synthesis_service import generate_response
@@ -14,11 +15,34 @@ _SUMMARY_PROMPT = """Summarize this astrology consultation as JSON with
 topics_covered, key_questions, reading_summary, user_reactions, follow_up_flags."""
 _FACTS_PROMPT = """Extract only voluntarily shared personal facts as JSON:
 relationship_status, occupation, current_concerns, location, life_events,
-preferred_topics. Never infer missing facts."""
+preferred_topics. Never infer missing facts. Reply with ONLY the JSON object."""
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _parse_json(text: str) -> dict:
+    """Tolerant JSON extraction: models wrap JSON in prose or ``` fences, and a bare
+    json.loads silently killed the ENTIRE memory write path on every such reply —
+    personalization never accreted. Returns {} when nothing parseable exists."""
+    if not text:
+        return {}
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.S)
+    try:
+        data = json.loads(t)
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        m = re.search(r"\{.*\}", t, re.S)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+                return data if isinstance(data, dict) else {}
+            except ValueError:
+                pass
+    logger.warning("Memory JSON unparseable (first 120 chars): %r", t[:120])
+    return {}
 
 
 async def get_conversation_history(user_id: str, session_id: str) -> list[dict]:
@@ -63,10 +87,12 @@ async def summarize_session(user_id: str, session_id: str) -> None:
         return
     text = "\n".join(f"{item['role'].upper()}: {item['content']}" for item in history)
     try:
-        data = json.loads(await generate_response([
+        data = _parse_json(await generate_response([
             {"role": "system", "content": _SUMMARY_PROMPT},
             {"role": "user", "content": text},
         ]))
+        if not data:
+            return
         summary_text = data.get("reading_summary", "")
         # Reuse the shared embeddings client (configured provider, graceful []-on-failure).
         from utils.embeddings_client import embed as _embed
@@ -132,10 +158,12 @@ async def get_user_memory(user_id: str) -> UserMemoryDocument | None:
 async def extract_and_update_user_facts(user_id: str, history: list[dict]) -> None:
     text = "\n".join(f"{item['role'].upper()}: {item['content']}" for item in history)
     try:
-        data = json.loads(await generate_response([
+        data = _parse_json(await generate_response([
             {"role": "system", "content": _FACTS_PROMPT},
             {"role": "user", "content": text},
         ]))
+        if not data:
+            return
         set_fields = {"updated_at": _now()}
         for field in ("relationship_status", "occupation", "location"):
             if data.get(field):
@@ -154,3 +182,62 @@ async def extract_and_update_user_facts(user_id: str, history: list[dict]) -> No
         await user_memory_collection().update_one({"user_id": user_id}, update, upsert=True)
     except Exception:
         logger.exception("User fact extraction failed for %s", user_id)
+
+
+# A cheap deterministic gate so we only spend an LLM call when the message plausibly
+# volunteers a personal fact ("I got married in 2019", "I work as a nurse", ...).
+_FACT_SIGNAL = re.compile(
+    r"\bi(?:'m| am| was| got| have| had| work| live| moved|'ve)\b|"
+    r"\bmy (?:husband|wife|partner|job|work|business|son|daughter|child|company|boss|"
+    r"health|salary|startup|degree|studies)\b|"
+    r"\b(?:married|engaged|divorced|separated|widowed|unemployed|promoted|graduated|"
+    r"pregnant|retired)\b",
+    re.IGNORECASE,
+)
+
+
+async def capture_turn_facts(user_id: str, user_message: str) -> None:
+    """PER-TURN fact capture — long-term memory used to be gated on an explicit
+    /session/end call the client may never make, so nothing the user shared was ever
+    remembered. Fire-and-forget after each completed reading."""
+    if not user_message or not _FACT_SIGNAL.search(user_message):
+        return
+    await extract_and_update_user_facts(
+        user_id, [{"role": "user", "content": user_message}]
+    )
+
+
+# --- Prediction registry (the astrologer's casebook) -------------------------------
+# Every dated prediction surfaced to a user is recorded, and recalled on later questions
+# about the same topic — the system must never quietly contradict its own past reading,
+# and confirmed/denied outcomes become the calibration corpus.
+
+def _predictions_collection():
+    return get_db()["predictions"]
+
+
+async def save_prediction(user_id: str, topic: str, statement: str, question: str) -> None:
+    try:
+        await _predictions_collection().update_one(
+            {"user_id": user_id, "topic": topic, "statement": statement},
+            {"$set": {"last_stated_at": _now(), "question": question},
+             "$setOnInsert": {"created_at": _now(), "outcome": "unknown"}},
+            upsert=True,
+        )
+    except Exception:
+        logger.warning("Prediction save failed for %s/%s", user_id, topic, exc_info=True)
+
+
+async def get_predictions(user_id: str, topics: list[str], limit: int = 4) -> list[dict]:
+    if not topics:
+        return []
+    try:
+        docs = await _predictions_collection().find(
+            {"user_id": user_id, "topic": {"$in": topics}}
+        ).sort("last_stated_at", -1).limit(limit).to_list(length=limit)
+        return [{"topic": d.get("topic", ""), "statement": d.get("statement", ""),
+                 "stated": d.get("last_stated_at"), "outcome": d.get("outcome", "unknown")}
+                for d in docs]
+    except Exception:
+        logger.warning("Prediction read failed; continuing without", exc_info=True)
+        return []

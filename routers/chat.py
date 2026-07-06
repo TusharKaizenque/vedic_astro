@@ -88,6 +88,7 @@ async def chat(user_id: str, request: ChatRequest):
         completed = False
         persist = False           # only a genuine, successfully-synthesized reading is saved
         required_signatures = []  # very-high + high signatures the narration must cover
+        _pending_predictions: list[tuple[str, str]] = []  # (topic, dated statement) surfaced
         try:
             history = await memory_service.get_conversation_history(user_id, request.session_id)
             # A bare greeting / thanks gets a warm conversational reply — never a forced chart
@@ -139,6 +140,24 @@ async def chat(user_id: str, request: ChatRequest):
                             and not intent_classifier.is_smalltalk(_c):
                         mode_msg = _c
                         break
+            # Client memory FIRST — the deterministic engines are gated on it (e.g. never
+            # predict a marriage date for someone who told us they are married).
+            memory, summaries = await asyncio.gather(
+                memory_service.get_user_memory(user_id),
+                memory_service.get_session_summaries(user_id, request.message),
+            )
+            _rel = ((memory.personal_context.relationship_status or "")
+                    if memory else "").lower()
+            _already_married = "marri" in _rel and "unmarri" not in _rel
+
+            def _best_window_statement(windows) -> str:
+                if not windows:
+                    return ""
+                best = max(windows, key=lambda w: w.score)
+                sd = best.start.strftime("%b %Y") if best.start else "—"
+                ed = best.end.strftime("%b %Y") if best.end else "—"
+                return f"most likely {sd} – {ed} ({best.maha_lord} MD / {best.antar_lord} AD)"
+
             if chart and rules:
                 strengths = compute_all_strengths(chart)
                 # A broad life-overview answer LEADS with whole-chart themes; the per-domain
@@ -197,8 +216,11 @@ async def chat(user_id: str, request: ChatRequest):
                         build_spouse_profile(chart, rules, strengths)
                     )
                     # Marriage timing windows — for "when/will" questions (not pure spouse
-                    # descriptions), from the dasha of marriage significators.
-                    if not intent_classifier.is_descriptive_query(mode_msg):
+                    # descriptions), and NEVER for a user who told us they are married:
+                    # predicting a wedding date for a married client is the fastest way to
+                    # read as a machine that remembers nothing.
+                    if (not intent_classifier.is_descriptive_query(mode_msg)
+                            and not _already_married):
                         _m_windows = build_marriage_timing(
                             chart, rules, _now, strengths=strengths
                         )
@@ -206,6 +228,9 @@ async def chat(user_id: str, request: ChatRequest):
                             format_marriage_timing_for_prompt(_m_windows, _now),
                             _m_windows, [7],
                         )
+                        if marriage_timing_text and _m_windows:
+                            _pending_predictions.append(
+                                ("marriage", _best_window_statement(_m_windows)))
                 # Wealth-timing — only for wealth/money questions that ask WHEN (timing signal),
                 # so it never bloats a plain "am I wealthy" reading or touches its verdict.
                 _is_wealth = not _overview and any(
@@ -216,6 +241,9 @@ async def chat(user_id: str, request: ChatRequest):
                     wealth_timing_text = await _with_double_transit(
                         format_wealth_timing_for_prompt(_w_windows, _now), _w_windows, [2, 11],
                     )
+                    if wealth_timing_text and _w_windows:
+                        _pending_predictions.append(
+                            ("wealth", _best_window_statement(_w_windows)))
                 # Career-timing — only for career questions that ask WHEN (same orthogonal gate).
                 _is_career = not _overview and any(
                     _b.topic in {"career", "profession", "job", "business"} for _b in topic_bundles)
@@ -224,6 +252,9 @@ async def chat(user_id: str, request: ChatRequest):
                     career_timing_text = await _with_double_transit(
                         format_career_timing_for_prompt(_c_windows, _now), _c_windows, [10],
                     )
+                    if career_timing_text and _c_windows:
+                        _pending_predictions.append(
+                            ("career", _best_window_statement(_c_windows)))
                 # GENERALIZED timing — every other TOPIC_HOUSE_MAP topic (children, education,
                 # property, foreign, health, ...) gets the same dasha-window machinery instead
                 # of falling back to a today's-sky transit read for a WHEN question.
@@ -251,6 +282,9 @@ async def chat(user_id: str, request: ChatRequest):
                                 generic_timing_text, _g_windows,
                                 TOPIC_HOUSE_MAP.get(_t, [])[:2],
                             )
+                            if _g_windows:
+                                _pending_predictions.append(
+                                    (_t, _best_window_statement(_g_windows)))
                         break
                 # For timing / future-dated questions: gochara transits + forward dasha.
                 if intent.requires_transits or intent.entities.time_references:
@@ -266,9 +300,10 @@ async def chat(user_id: str, request: ChatRequest):
                 chunks = await retrieval_service.retrieve(
                     intent, None, chart, request.message, rules
                 )
-            memory, summaries = await asyncio.gather(
-                memory_service.get_user_memory(user_id),
-                memory_service.get_session_summaries(user_id, request.message),
+            # Predictions on record for the active topics — injected into the client card so
+            # the narrator never quietly contradicts what this user was told before.
+            predictions = await memory_service.get_predictions(
+                user_id, [b.topic for b in (topic_bundles or [])],
             )
             descriptive = intent_classifier.is_descriptive_query(mode_msg)
             # A "when …" question must LEAD with the time window, not bury it after a
@@ -279,6 +314,7 @@ async def chat(user_id: str, request: ChatRequest):
                 memory, summaries, history, transit_report, future_dasha, descriptive,
                 life_overview_text, spouse_text, marriage_timing_text, wealth_timing_text,
                 career_timing_text, timing_lead, generic_timing=generic_timing_text,
+                predictions=predictions,
             )
             async for token in synthesis_service.stream_response(messages):
                 full_response += token
@@ -349,6 +385,15 @@ async def chat(user_id: str, request: ChatRequest):
                         user_id, request.session_id, request.message, full_response
                     )
                 )
+                # Per-turn personalization: capture volunteered facts NOW (long-term memory
+                # used to depend on a /session/end call that clients may never make).
+                _spawn(memory_service.capture_turn_facts(user_id, request.message))
+                # Record every dated window we surfaced — the casebook the next session
+                # must stay consistent with (and, once confirmed/denied, the accuracy corpus).
+                for _topic, _stmt in _pending_predictions:
+                    if _stmt:
+                        _spawn(memory_service.save_prediction(
+                            user_id, _topic, _stmt, request.message))
     return EventSourceResponse(event_generator())
 
 

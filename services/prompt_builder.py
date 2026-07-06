@@ -129,6 +129,7 @@ def build(
     career_timing: str = "",
     timing_lead: bool = False,
     generic_timing: str = "",
+    predictions: list | None = None,
 ) -> list[dict]:
     budget = settings.prompt_token_budget
     sections = []
@@ -145,7 +146,7 @@ def build(
     # PERSONALIZATION FLOOR: the client card sits directly under the chart — tiny (~80 tokens)
     # and the single highest-leverage block for a reading that feels addressed to THIS person.
     # It must never be the first thing dropped under budget pressure (it used to be last).
-    memory_block = _memory_section(user_memory, session_summaries)
+    memory_block = _memory_section(user_memory, session_summaries, predictions)
     if memory_block:
         sections.append(memory_block)
 
@@ -331,10 +332,17 @@ def _fit_sections(sections: list[str], budget: int) -> list[str]:
     return kept
 
 
-def _memory_section(memory: UserMemoryDocument | None, summaries: list[SessionSummary]) -> str:
-    if not memory and not summaries:
+def _memory_section(
+    memory: UserMemoryDocument | None,
+    summaries: list[SessionSummary],
+    predictions: list | None = None,
+) -> str:
+    if not memory and not summaries and not predictions:
         return ""
-    lines = ["[USER CONTEXT]"]
+    lines = [
+        "[USER CONTEXT — the client card. Weave these into the plain-language section "
+        "naturally (their work, their concerns, what was said before); never recite them.]"
+    ]
     if memory:
         context = memory.personal_context
         for label, value in (
@@ -345,11 +353,23 @@ def _memory_section(memory: UserMemoryDocument | None, summaries: list[SessionSu
             if value:
                 lines.append(f"{label}: {value}")
         if context.current_concerns:
-            lines.append(f"Current concerns: {', '.join(context.current_concerns)}")
+            lines.append(f"Current concerns: {', '.join(context.current_concerns[:5])}")
+        if context.life_events_mentioned:
+            events = "; ".join(
+                e.event + (f" ({e.year})" if e.year else "")
+                for e in context.life_events_mentioned[-3:]
+            )
+            lines.append(f"Life events they shared: {events}")
     lines.extend(
         f"Previous session {summary.date:%Y-%m-%d}: {summary.reading_summary[:200]}"
         for summary in summaries[:3]
     )
+    if predictions:
+        lines.append(
+            "Predictions already on record for this person (STAY CONSISTENT with these — "
+            "repeat the same windows unless the analysis blocks contradict them):"
+        )
+        lines.extend(f"  - {p['topic']}: {p['statement']}" for p in predictions)
     return "\n".join(lines)
 
 
