@@ -1,0 +1,104 @@
+{
+  "_comment": "Famous-chart benchmark candidates. Birth data from widely published Rodden AA/A entries — VERIFY each against Astro-Databank before fetching fixtures (scripts/build_famous_fixtures.py refuses to run without --confirm for this reason). datetime carries the historical UTC offset (LMT before standard time). events: documented, dated life events the timing engines are scored against.",
+  "charts": [
+    {
+      "slug": "einstein",
+      "name": "Albert Einstein",
+      "rodden": "AA",
+      "datetime": "1879-03-14T11:30:00+00:40",
+      "latitude": 48.4011, "longitude": 9.9876, "place": "Ulm, Germany",
+      "verify_note": "LMT era (pre-CET); offset approximated from longitude",
+      "events": [
+        {"type": "marriage", "year": 1903},
+        {"type": "marriage", "year": 1919},
+        {"type": "career_peak", "year": 1921, "note": "Nobel Prize"}
+      ]
+    },
+    {
+      "slug": "gandhi",
+      "name": "Mahatma Gandhi",
+      "rodden": "A",
+      "datetime": "1869-10-02T07:12:00+04:38",
+      "latitude": 21.6417, "longitude": 69.6293, "place": "Porbandar, India",
+      "verify_note": "LMT era (pre-IST); classic Jyotish reference chart (Libra lagna)",
+      "events": [
+        {"type": "career_peak", "year": 1930, "note": "Salt March"},
+        {"type": "foreign", "year": 1888, "note": "left for London"}
+      ]
+    },
+    {
+      "slug": "obama",
+      "name": "Barack Obama",
+      "rodden": "AA",
+      "datetime": "1961-08-04T19:24:00-10:00",
+      "latitude": 21.3069, "longitude": -157.8583, "place": "Honolulu, USA",
+      "verify_note": "birth certificate",
+      "events": [
+        {"type": "marriage", "year": 1992},
+        {"type": "career_peak", "year": 2008, "note": "elected president"}
+      ]
+    },
+    {
+      "slug": "jobs",
+      "name": "Steve Jobs",
+      "rodden": "AA",
+      "datetime": "1955-02-24T19:15:00-08:00",
+      "latitude": 37.7749, "longitude": -122.4194, "place": "San Francisco, USA",
+      "verify_note": "",
+      "events": [
+        {"type": "marriage", "year": 1991},
+        {"type": "career_peak", "year": 1997, "note": "return to Apple"},
+        {"type": "career_peak", "year": 2007, "note": "iPhone launch"}
+      ]
+    },
+    {
+      "slug": "diana",
+      "name": "Diana, Princess of Wales",
+      "rodden": "A",
+      "datetime": "1961-07-01T19:45:00+01:00",
+      "latitude": 52.8286, "longitude": 0.5133, "place": "Sandringham, UK",
+      "verify_note": "time from her mother; BST",
+      "events": [
+        {"type": "marriage", "year": 1981},
+        {"type": "divorce", "year": 1996}
+      ]
+    },
+    {
+      "slug": "bachchan",
+      "name": "Amitabh Bachchan",
+      "rodden": "A",
+      "datetime": "1942-10-11T16:00:00+05:30",
+      "latitude": 25.4358, "longitude": 81.8463, "place": "Allahabad, India",
+      "verify_note": "VERIFY: India used war time (IST+1h) in 1942 — check whether the published 16:00 is IST or war time",
+      "events": [
+        {"type": "marriage", "year": 1973},
+        {"type": "career_peak", "year": 1973, "note": "Zanjeer — stardom"},
+        {"type": "career_peak", "year": 2000, "note": "KBC comeback"}
+      ]
+    },
+    {
+      "slug": "indira",
+      "name": "Indira Gandhi",
+      "rodden": "A",
+      "datetime": "1917-11-19T23:11:00+05:30",
+      "latitude": 25.4358, "longitude": 81.8463, "place": "Allahabad, India",
+      "verify_note": "classic Jyotish reference chart (Cancer lagna)",
+      "events": [
+        {"type": "marriage", "year": 1942},
+        {"type": "career_peak", "year": 1966, "note": "became PM"}
+      ]
+    },
+    {
+      "slug": "elizabeth2",
+      "name": "Queen Elizabeth II",
+      "rodden": "AA",
+      "datetime": "1926-04-21T02:40:00+01:00",
+      "latitude": 51.5074, "longitude": -0.1478, "place": "London, UK",
+      "verify_note": "VERIFY: BST began 18 Apr 1926 — confirm 02:40 is BST not GMT",
+      "events": [
+        {"type": "marriage", "year": 1947},
+        {"type": "career_peak", "year": 1952, "note": "accession"}
+      ]
+    }
+  ]
+}
