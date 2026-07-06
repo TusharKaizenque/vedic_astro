@@ -119,12 +119,13 @@ def _weight_factor(factor: SignificatorFactor, strengths: dict[str, PlanetStreng
 
 
 def _confidence(margin: float, neutral_score: float, total_score: float, grounded_ratio: float) -> str:
-    """High when the verdict is clear, structurally decisive, and source-backed."""
+    """High when the verdict is clear and structurally decisive. Citation coverage
+    (grounded_ratio) is deliberately NOT a factor: retrieval luck describes how richly the
+    narration can cite classics, not whether the chart's verdict is right — coupling them
+    made confidence drop whenever the KB was thin for a topic."""
     clear = abs(margin) >= 0.35
     decisive = total_score > 0 and (neutral_score / (total_score + neutral_score + 1e-9)) < 0.35
-    sourced = grounded_ratio >= 0.5
-    score = sum([clear, decisive, sourced])
-    return "high" if score == 3 else "moderate" if score == 2 else "low"
+    return "high" if (clear and decisive) else "moderate" if (clear or decisive) else "low"
 
 
 def _dasha_timing(

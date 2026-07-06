@@ -60,3 +60,37 @@ def test_duplicate_contradiction_reported_once():
 def test_multiple_distinct_contradictions():
     cons = verify_response("Jupiter in the 5th house and Mars in Aries.", _chart())
     assert len(cons) == 2
+
+
+# --- Verification-loop upgrades: second-person phrasing, varga guard, dasha dates ---
+
+def test_second_person_house_claim_detected():
+    # The prompt enforces "your Nth house" phrasing — it must be verifiable too.
+    text = "Jupiter sits in your 5th house, giving growth."
+    found = verify_response(text, _chart())          # Jupiter is actually in the 8th
+    assert any(c.planet == "Jupiter" and c.kind == "house" for c in found)
+
+
+def test_navamsa_context_not_flagged():
+    # A D9 statement must not be judged against the D1 chart.
+    text = "In the Navamsa, Mercury is in Pisces, which refines the marriage promise."
+    assert verify_response(text, _chart()) == []     # Mercury is in Gemini in D1
+
+
+def test_current_mahadasha_end_year_checked():
+    chart = _chart()
+    chart.dasha.maha_dasha_end = "2033-04-12T00:00:00+00:00"
+    text = "Your Saturn Mahadasha runs until 2036, a long chapter."
+    found = verify_response(text, chart)
+    assert any(c.kind == "dasha" for c in found)
+    # The correct year passes clean.
+    assert not any(c.kind == "dasha"
+                   for c in verify_response("Your Saturn Mahadasha runs until 2033.", chart))
+
+
+def test_format_corrections_line():
+    from services.faithfulness import Contradiction, format_corrections
+    line = format_corrections([Contradiction(
+        planet="Mars", claim="Mars in the 5th house",
+        actual="Mars is in house 8 (Scorpio)", kind="house")])
+    assert "correction" in line.lower() and "house 8" in line

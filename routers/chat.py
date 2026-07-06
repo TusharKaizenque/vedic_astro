@@ -299,11 +299,25 @@ async def chat(user_id: str, request: ChatRequest):
                         block = "\n\n" + addendum
                         full_response += block
                         yield {"data": json.dumps({"type": "content", "content": block})}
-            yield {"data": json.dumps({"type": "done"})}
-            completed = True
-            persist = not synthesis_failed   # save only a genuine, complete reading
-            # Anti-hallucination metric: flag any placement claim that contradicts the
-            # locked chart facts (the prompt grounds these, this verifies them).
+            # Topic-reading completeness: a mixed verdict must not be flattened into a
+            # one-sided reading — restore a dropped support/challenge pole before 'done'.
+            if (topic_bundles and not life_overview_text and not descriptive
+                    and full_response and not synthesis_failed):
+                pole_notes = coverage.missing_verdict_poles(
+                    full_response,
+                    [getattr(b, "assessment", None) for b in topic_bundles],
+                )
+                if pole_notes:
+                    logger.info("Coverage: restoring dropped verdict pole(s): %s", pole_notes)
+                    addendum = await coverage.generate_pole_addendum(
+                        pole_notes, request.message
+                    )
+                    if addendum:
+                        block = "\n\n" + addendum
+                        full_response += block
+                        yield {"data": json.dumps({"type": "content", "content": block})}
+            # Anti-hallucination gate — BEFORE 'done', so a wrong placement/dasha claim is
+            # corrected in the same reply instead of merely logged after delivery.
             if chart is not None and full_response and not synthesis_failed:
                 contradictions = faithfulness.verify_response(full_response, chart)
                 if contradictions:
@@ -312,6 +326,17 @@ async def chat(user_id: str, request: ChatRequest):
                         len(contradictions), user_id,
                         "; ".join(f"said '{c.claim}' but {c.actual}" for c in contradictions),
                     )
+                    correction = faithfulness.format_corrections(contradictions)
+                    if correction:
+                        block = "\n\n" + correction
+                        full_response += block
+                        yield {"data": json.dumps({"type": "content", "content": block})}
+            if synthesis_service.last_degraded:
+                logger.warning("Reading for user %s produced by a DEGRADED fallback model",
+                               user_id)
+            yield {"data": json.dumps({"type": "done"})}
+            completed = True
+            persist = not synthesis_failed   # save only a genuine, complete reading
         except Exception:
             logger.exception("Chat pipeline failed for user %s", user_id)
             yield {"data": json.dumps({"type": "error", "error": "An error occurred. Please try again."})}

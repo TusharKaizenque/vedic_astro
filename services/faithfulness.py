@@ -23,15 +23,17 @@ _PLANETS = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rah
 _PLANET_RE = "|".join(_PLANETS)
 _SIGN_RE = "|".join(ZODIAC_SIGNS)
 
-# "Jupiter in the 8th house" / "Mars posited in the 10th house" — placement, not lordship.
+# "Jupiter in the 8th house" / "Mars posited in your 10th house" — placement, not lordship.
+# The prompt enforces second-person narration, so "your Nth house" is the COMMON live
+# phrasing — matching only "the Nth house" let most real claims escape verification.
 _HOUSE_CLAIM = re.compile(
-    rf"\b({_PLANET_RE})\s+(?:is\s+)?(?:placed\s+|posited\s+|situated\s+)?"
-    rf"in\s+the\s+(\d{{1,2}})(?:st|nd|rd|th)\s+house",
+    rf"\b({_PLANET_RE})\s+(?:is\s+)?(?:placed\s+|posited\s+|situated\s+|sits\s+|sitting\s+)?"
+    rf"(?:in|occupies)\s+(?:the|your)\s+(\d{{1,2}})(?:st|nd|rd|th)\s+house",
     re.IGNORECASE,
 )
-# Looser variant without "house": "Ketu in the 12th". Still requires the ordinal.
+# Looser variant without "house": "Ketu in your 12th". Still requires the ordinal.
 _HOUSE_CLAIM_SHORT = re.compile(
-    rf"\b({_PLANET_RE})\s+in\s+the\s+(\d{{1,2}})(?:st|nd|rd|th)\b",
+    rf"\b({_PLANET_RE})\s+in\s+(?:the|your)\s+(\d{{1,2}})(?:st|nd|rd|th)\b",
     re.IGNORECASE,
 )
 # "Mercury in Gemini" — planet in a named sign (placement).
@@ -41,6 +43,21 @@ _SIGN_CLAIM = re.compile(
 )
 # Phrases that mean lordship, not placement — skip a match if this precedes "in the Nth".
 _LORDSHIP_GUARD = re.compile(r"lord|rule[sr]?|owns?", re.IGNORECASE)
+# Divisional-chart context — "in the Navamsa, Venus is in Pisces" is a D9 statement and
+# must not be judged against the D1 chart (it was polluting the hallucination metric).
+_VARGA_GUARD = re.compile(
+    r"navamsa|navamsha|dasamsa|dashamsa|saptamsa|drekkana|hora\b|varga|divisional|"
+    r"\bD-?\d{1,2}\b|shashtiamsa",
+    re.IGNORECASE,
+)
+# "Venus Mahadasha ... until 2033" / "Ketu Antardasha ends March 2026" — dated period claims
+# for the CURRENT periods are locked facts and checkable.
+_DASHA_CLAIM = re.compile(
+    rf"\b({_PLANET_RE})\s+(Mahadasha|Antardasha)\b[^.\n]{{0,90}}?"
+    rf"(?:until|through|till|up to|ends?(?:\s+(?:in|around|by))?|running to|lasts? until)\s+"
+    rf"(?:[A-Za-z]+\s+)?(20\d{{2}})",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -82,15 +99,20 @@ def verify_response(text: str, chart: NormalizedChart) -> list[Contradiction]:
                     actual=f"{planet} is in house {pos.house} ({pos.sign})", kind="house",
                 ))
 
+    def _in_varga_context(start: int) -> bool:
+        return bool(_VARGA_GUARD.search(text[max(0, start - 80):start]))
+
     for rx in (_HOUSE_CLAIM, _HOUSE_CLAIM_SHORT):
         for m in rx.finditer(text):
             # Skip if the matched span is lordship phrasing ("lord of ... in the 5th").
             window = text[max(0, m.start() - 20):m.start()]
-            if _LORDSHIP_GUARD.search(window):
+            if _LORDSHIP_GUARD.search(window) or _in_varga_context(m.start()):
                 continue
             _check_house(m.group(1), m.group(2), m.group(0))
 
     for m in _SIGN_CLAIM.finditer(text):
+        if _in_varga_context(m.start()):
+            continue
         planet = _norm_planet(m.group(1))
         claimed_sign = m.group(2).capitalize()
         pos = chart.planets.get(planet)
@@ -104,4 +126,40 @@ def verify_response(text: str, chart: NormalizedChart) -> list[Contradiction]:
                     planet=planet, claim=f"{planet} in {claimed_sign}",
                     actual=f"{planet} is in {pos.sign}", kind="sign",
                 ))
+
+    # Dated claims about the CURRENT Mahadasha/Antardasha — the facts Rule 0 locks hardest.
+    def _end_year(value: str) -> int | None:
+        try:
+            return int(str(value)[:4])
+        except (ValueError, TypeError):
+            return None
+
+    for m in _DASHA_CLAIM.finditer(text):
+        planet = _norm_planet(m.group(1))
+        level = m.group(2).lower()
+        claimed_year = int(m.group(3))
+        if level == "mahadasha" and planet == chart.dasha.maha_dasha_lord:
+            actual_year = _end_year(chart.dasha.maha_dasha_end)
+        elif level == "antardasha" and planet == chart.dasha.antar_dasha_lord:
+            actual_year = _end_year(chart.dasha.antar_dasha_end)
+        else:
+            continue   # a future/other period — not verifiable from the locked fields
+        if actual_year and claimed_year != actual_year:
+            key = (planet, level, claimed_year)
+            if key not in seen:
+                seen.add(key)
+                found.append(Contradiction(
+                    planet=planet,
+                    claim=f"{planet} {level.capitalize()} until {claimed_year}",
+                    actual=f"the {planet} {level.capitalize()} ends in {actual_year}",
+                    kind="dasha",
+                ))
     return found
+
+
+def format_corrections(contradictions: list[Contradiction], limit: int = 2) -> str:
+    """Deterministic user-facing correction line(s) — no LLM call needed."""
+    if not contradictions:
+        return ""
+    parts = [f"{c.claim} was misstated — in fact {c.actual}" for c in contradictions[:limit]]
+    return "A correction to the technical details above: " + "; ".join(parts) + "."

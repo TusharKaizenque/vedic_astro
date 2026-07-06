@@ -65,13 +65,72 @@ def missing_signatures(text: str, signatures: list[ChartSignature]) -> list[Char
     return [s for s in signatures if not is_covered(text, s)]
 
 
+def missing_verdict_poles(text: str, assessments: list) -> list[str]:
+    """COMPLETENESS check for ordinary topic readings (the dominant case — life-overview
+    already has the signature backstop, topic readings had none): when a verdict has BOTH
+    real support and real affliction, the narration must mention at least one planet from
+    EACH pole, else the LLM has flattened a mixed picture into one-sided comfort (or gloom).
+    Returns plain-language notes describing each dropped pole."""
+    notes: list[str] = []
+    low = (text or "").lower()
+    for a in assessments or []:
+        if a is None:
+            continue
+        sup = getattr(a, "dominant_supporting", []) or []
+        aff = getattr(a, "dominant_afflicting", []) or []
+        if not sup or not aff:
+            continue   # one-sided verdicts have nothing to balance
+        sup_hit = any(w.planet.lower() in low for w in sup)
+        aff_hit = any(w.planet.lower() in low for w in aff)
+        if sup_hit and not aff_hit:
+            factors = "; ".join(f"{w.planet} ({w.role}, {w.band})" for w in aff[:2])
+            notes.append(
+                f"For {a.topic}: the reading omitted the real challenge side — {factors}. "
+                f"Key tension: {a.key_tension}"
+            )
+        elif aff_hit and not sup_hit:
+            factors = "; ".join(f"{w.planet} ({w.role}, {w.band})" for w in sup[:2])
+            notes.append(
+                f"For {a.topic}: the reading omitted the real strength side — {factors}. "
+                f"Key tension: {a.key_tension}"
+            )
+    return notes
+
+
 _ADDENDUM_SYSTEM = (
     "You are continuing a Vedic astrology reading already shown to the user. In 2-4 sentences "
-    "of plain, second-person language — NO headers, NO planet/house names, NO Sanskrit, NO "
-    "jargon — naturally continue the reading to bring out the strongly-indicated themes below "
-    "that it has not yet covered. Do not repeat earlier points, do not restate the chart, do "
-    "not announce that you are adding anything. Just continue the reading as flowing prose."
+    "of plain, second-person language — NO headers, NO Sanskrit jargon — naturally continue "
+    "the reading to bring out the strongly-indicated themes below that it has not yet covered. "
+    "Do not repeat earlier points, do not restate the chart, do not announce that you are "
+    "adding anything. Just continue the reading as flowing prose."
 )
+
+
+async def _run_addendum(user_content: str) -> str:
+    """One addendum completion on the CHECKER model (its own quota bucket) with the narrator
+    model as fallback — the completeness backstop must not die exactly when the narrator
+    bucket is exhausted (which is when quality needs backstopping most)."""
+    for model in (settings.openai_checker_model or settings.openai_classifier_model,
+                  settings.openai_synthesis_model):
+        try:
+            kwargs = {"reasoning_effort": settings.gpt_oss_reasoning_effort} \
+                if "gpt-oss" in model else {}
+            resp = await get_llm_client().chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": _ADDENDUM_SYSTEM},
+                    {"role": "user", "content": user_content},
+                ],
+                temperature=0.5,
+                max_tokens=320,
+                **kwargs,
+            )
+            text = (resp.choices[0].message.content or "").strip()
+            if text:
+                return text
+        except Exception:
+            logger.warning("Coverage addendum failed on %s", model, exc_info=True)
+    return ""
 
 
 async def generate_addendum(missing: list[ChartSignature]) -> str:
@@ -80,17 +139,17 @@ async def generate_addendum(missing: list[ChartSignature]) -> str:
     if not missing:
         return ""
     themes = "\n".join(f"- {s.label}: {'; '.join(s.evidence[:3])}" for s in missing)
-    try:
-        resp = await get_llm_client().chat.completions.create(
-            model=settings.openai_synthesis_model,
-            messages=[
-                {"role": "system", "content": _ADDENDUM_SYSTEM},
-                {"role": "user", "content": f"Themes to weave in:\n{themes}"},
-            ],
-            temperature=0.6,
-            max_tokens=320,
-        )
-        return (resp.choices[0].message.content or "").strip()
-    except Exception:
-        logger.warning("Coverage addendum generation failed; leaving reading as-is", exc_info=True)
+    return await _run_addendum(f"Themes to weave in:\n{themes}")
+
+
+async def generate_pole_addendum(notes: list[str], question: str) -> str:
+    """Continuation restoring a dropped support/challenge pole of a topic verdict, anchored
+    to the user's actual question so it connects instead of reading like an appendix."""
+    if not notes:
         return ""
+    body = "\n".join(f"- {n}" for n in notes)
+    return await _run_addendum(
+        f"The user asked: {question!r}\n"
+        f"The reading so far presented only one side. Honestly and gently weave in the "
+        f"missing side below (translate any planet references into plain language):\n{body}"
+    )

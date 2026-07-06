@@ -113,19 +113,10 @@ def _find_chunk_for_factor(
         if planet in c.planets_primary and sign in (c.signs or []):
             return rc
 
-    # Priority 4: planet match with a good chunk type
-    good_types = {"planet_in_house", "lord_in_house", "planet_in_sign"}
-    for rc in chunks:
-        c = rc.chunk
-        if planet in c.planets_primary and c.chunk_type.value in good_types:
-            return rc
-
-    # Priority 5: any chunk mentioning the planet
-    for rc in chunks:
-        c = rc.chunk
-        if planet in c.planets_primary:
-            return rc
-
+    # No loose fallback: citing "any chunk mentioning the planet" presented an UNRELATED
+    # passage as if it grounded THIS placement — a miscitation laundered as grounded. An
+    # honestly-ungrounded factor is gap-logged (driving KB growth) and marked
+    # [NO SOURCE LOADED] for the narrator, which is strictly more truthful.
     return None
 
 
