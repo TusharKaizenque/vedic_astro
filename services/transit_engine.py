@@ -47,15 +47,38 @@ def _house_from(reference_sign_idx: int, planet_sign_idx: int) -> int:
     return ((planet_sign_idx - reference_sign_idx) % 12) + 1
 
 
+_MONTHS = {m.lower(): i + 1 for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June", "July", "August",
+     "September", "October", "November", "December"])}
+_MONTHS.update({m[:3]: n for m, n in list(_MONTHS.items())})
+
+
 def resolve_transit_date(time_references: list[str], now: datetime) -> datetime:
     """Best-effort resolution of a free-form time reference to a concrete date.
 
-    Handles an explicit 4-digit year, "next year", "this year". Falls back to `now`.
-    A year resolves to its mid-point (Jul 1) as a representative transit date."""
+    Handles month names (with or without a year, incl. "next March" rollover), an explicit
+    4-digit year, "next year", "this year". Falls back to `now`. A bare year resolves to
+    its mid-point; a named month resolves to its 15th — the user asked about THAT month,
+    and Jupiter can occupy a different sign by mid-year (the old year-midpoint answer read
+    the sky of a month the user never asked about)."""
     blob = " ".join(time_references).lower()
     year_match = re.search(r"\b(20\d{2})\b", blob)
-    if year_match:
-        return datetime(int(year_match.group(1)), 7, 1, tzinfo=timezone.utc)
+    year = int(year_match.group(1)) if year_match else None
+    month = None
+    for token, num in _MONTHS.items():
+        if re.search(rf"\b{token}\w*\b", blob):
+            month = num
+            break
+    if month is not None:
+        y = year
+        if y is None:
+            y = now.year
+            rolled = datetime(y, month, 15, tzinfo=timezone.utc)
+            if rolled < now or "next" in blob:
+                y += 1
+        return datetime(y, month, 15, tzinfo=timezone.utc)
+    if year is not None:
+        return datetime(year, 7, 1, tzinfo=timezone.utc)
     if "next year" in blob:
         return datetime(now.year + 1, 7, 1, tzinfo=timezone.utc)
     if "this year" in blob:

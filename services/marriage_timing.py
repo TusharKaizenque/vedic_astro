@@ -15,24 +15,15 @@ computing future transits (which would cost API credits).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime
 
 from models.chart import NormalizedChart
 from services.rule_engine.engine import RuleEngineResult
+from services.topic_timing import (
+    TimingWindow, build_topic_timing, format_topic_timing_for_prompt,
+)
 from utils.astro_constants import SIGN_RULERS, ZODIAC_SIGNS
 from utils.jaimini import darakaraka
-
-
-@dataclass
-class MarriageWindow:
-    maha_lord: str
-    antar_lord: str
-    start: datetime
-    end: datetime
-    score: float
-    activators: list[str] = field(default_factory=list)
-    flavor: str = ""
 
 
 def _idx(sign: str) -> int:
@@ -103,70 +94,27 @@ def _flavor(maha_lord: str, antar_lord: str, l7: str) -> str:
     return "; ".join(notes)
 
 
-def _parse(value: str) -> datetime | None:
-    try:
-        return datetime.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
-
-
-def _windows(chart: NormalizedChart):
-    raw = chart.raw_prokerala_response or {}
-    data = raw.get("data", raw)
-    for md in data.get("dasha_periods", []) or []:
-        md_lord = str(md.get("name", ""))
-        for ad in md.get("antardasha", []) or []:
-            yield md_lord, str(ad.get("name", "")), _parse(ad.get("start", "")), _parse(ad.get("end", ""))
-
-
 def build_marriage_timing(
-    chart: NormalizedChart, rules: RuleEngineResult, now: datetime, horizon_years: int = 22
-) -> list[MarriageWindow]:
-    """Future maha/antar windows ruled by a marriage significator, strongest-supported first.
-    The antardasha lord is weighted higher than the mahadasha lord (it is the actual trigger)."""
+    chart: NormalizedChart, rules: RuleEngineResult, now: datetime,
+    horizon_years: int = 22, strengths: dict | None = None,
+) -> list[TimingWindow]:
+    """Future maha/antar windows ruled by a marriage significator, condition-weighted, with
+    pratyantar month-level triggers (shared topic_timing core)."""
     sig = marriage_significators(chart, rules)
     lagna_idx = _idx(chart.lagna_sign)
     l7 = SIGN_RULERS.get(ZODIAC_SIGNS[(lagna_idx + 6) % 12], "")
-    horizon = now.replace(year=now.year + horizon_years)
-    out: list[MarriageWindow] = []
-    for md_lord, ad_lord, start, end in _windows(chart):
-        if not end or end < now or (start and start > horizon):
-            continue
-        score, acts = 0.0, []
-        if ad_lord in sig:
-            score += 2.0
-            acts.append(f"{ad_lord} antardasha — {sig[ad_lord]}")
-        if md_lord in sig:
-            score += 1.0
-            acts.append(f"{md_lord} mahadasha — {sig[md_lord]}")
-        if score <= 0:
-            continue
-        out.append(MarriageWindow(md_lord, ad_lord, start, end, score,
-                                  acts, _flavor(md_lord, ad_lord, l7)))
-    out.sort(key=lambda w: w.start or now)   # chronological
-    return out
+    return build_topic_timing(
+        chart, rules, sig, now, horizon_years, strengths,
+        flavor_fn=lambda md, ad: _flavor(md, ad, l7),
+    )
 
 
-def format_marriage_timing_for_prompt(windows: list[MarriageWindow], now: datetime) -> str:
-    if not windows:
-        return ""
-    # The leading candidate: earliest window with a strong score (antar lord is a significator).
-    strong = [w for w in windows if w.score >= 2.0]
-    ordered = (strong or windows)[:4]
-    lines = [
+def format_marriage_timing_for_prompt(windows: list[TimingWindow], now: datetime) -> str:
+    header = (
         "[MARRIAGE TIMING — derived from the dasha of marriage significators (deterministic; "
-        "the antardasha sub-period is the trigger). Present the EARLIEST strongly-activated "
-        "window as the most likely period, give the date range, and explain WHY (the named "
-        "significators). Frame it as a window of months, not an exact date. Add that the exact "
-        "month is classically confirmed when Jupiter and Saturn both transit/aspect the 7th "
-        "house or 7th lord during the window.]",
-    ]
-    for w in ordered:
-        sd = w.start.strftime("%b %Y") if w.start else "—"
-        ed = w.end.strftime("%b %Y") if w.end else "—"
-        tag = "STRONG" if w.score >= 3 else "likely" if w.score >= 2 else "supporting"
-        lines.append(
-            f"- {sd} – {ed} ({w.maha_lord} MD / {w.antar_lord} AD) [{tag}]: "
-            + "; ".join(w.activators) + (f". {w.flavor}." if w.flavor else ".")
-        )
-    return "\n".join(lines)
+        "the antardasha is the trigger; a listed pratyantardasha narrows it to months). "
+        "Present the MOST LIKELY window first with its date range and WHY (the named "
+        "significators), then the alternatives. Frame windows as ranges of months, never an "
+        "exact day.]"
+    )
+    return format_topic_timing_for_prompt(windows, now, header)

@@ -128,6 +128,7 @@ def build(
     wealth_timing: str = "",
     career_timing: str = "",
     timing_lead: bool = False,
+    generic_timing: str = "",
 ) -> list[dict]:
     budget = settings.prompt_token_budget
     sections = []
@@ -151,7 +152,7 @@ def build(
     # "WHEN …" question → the time window IS the answer. This directive sits right after the
     # chart (high priority) and overrides the default description-first SECTION 1 ordering, so
     # the reading opens with the date instead of burying it under "your marriage will be warm…".
-    _timing_present = bool(marriage_timing or wealth_timing or career_timing
+    _timing_present = bool(marriage_timing or wealth_timing or career_timing or generic_timing
                            or future_dasha or transit_report is not None)
     if timing_lead and _timing_present:
         sections.append(
@@ -228,6 +229,10 @@ def build(
     # Career-timing windows (dasha of karma significators) — additive to the career verdict.
     if career_timing:
         sections.append(career_timing)
+
+    # Generalized topic-timing windows (children/education/property/foreign/... WHEN questions).
+    if generic_timing:
+        sections.append(generic_timing)
 
     # Per-topic deterministic bundles (verdict-led). One block per resolved topic.
     # For a DESCRIPTIVE spouse question the SPOUSE PROFILE replaces the marriage verdict-bundle

@@ -21,9 +21,11 @@ from services.spouse_engine import build_spouse_profile, format_spouse_profile_f
 from services.marriage_timing import build_marriage_timing, format_marriage_timing_for_prompt
 from services.wealth_timing import build_wealth_timing, format_wealth_timing_for_prompt
 from services.career_timing import build_career_timing, format_career_timing_for_prompt
+from services import topic_timing, transit_calendar
 from services.transit_engine import (
     gochara_report, parse_transit_positions, resolve_transit_date,
 )
+from utils.astro_constants import TOPIC_HOUSE_MAP
 from services.dasha_analyzer import analyze_projected_dasha
 from services.dasha_projection import project_dasha
 from datetime import datetime, timezone
@@ -125,6 +127,7 @@ async def chat(user_id: str, request: ChatRequest):
             marriage_timing_text = ""
             wealth_timing_text = ""
             career_timing_text = ""
+            generic_timing_text = ""
             # A pure continuation ("tell me more") carries no framing of its own — resolve the
             # answer mode against the substantive question it continues, so the reading doesn't
             # silently flip from descriptive/overview back to a default verdict on a follow-up.
@@ -173,6 +176,22 @@ async def chat(user_id: str, request: ChatRequest):
                     _b.topic in {"marriage", "spouse", "relationship", "partner", "love"}
                     for _b in topic_bundles
                 )
+                _now = datetime.now(timezone.utc)
+
+                async def _with_double_transit(text: str, windows, houses: list[int]) -> str:
+                    """Append the computed Jupiter+Saturn double-transit months (the classical
+                    month-selector) for the best window. Best-effort: '' notes never break."""
+                    if not text or not windows:
+                        return text
+                    try:
+                        note = await transit_calendar.double_transit_note(
+                            chart, windows, houses, _now
+                        )
+                        return text + ("\n" + note if note else "")
+                    except Exception:
+                        logger.exception("Double transit computation failed")
+                        return text
+
                 if _is_marriage:
                     spouse_text = format_spouse_profile_for_prompt(
                         build_spouse_profile(chart, rules, strengths)
@@ -180,9 +199,12 @@ async def chat(user_id: str, request: ChatRequest):
                     # Marriage timing windows — for "when/will" questions (not pure spouse
                     # descriptions), from the dasha of marriage significators.
                     if not intent_classifier.is_descriptive_query(mode_msg):
-                        marriage_timing_text = format_marriage_timing_for_prompt(
-                            build_marriage_timing(chart, rules, datetime.now(timezone.utc)),
-                            datetime.now(timezone.utc),
+                        _m_windows = build_marriage_timing(
+                            chart, rules, _now, strengths=strengths
+                        )
+                        marriage_timing_text = await _with_double_transit(
+                            format_marriage_timing_for_prompt(_m_windows, _now),
+                            _m_windows, [7],
                         )
                 # Wealth-timing — only for wealth/money questions that ask WHEN (timing signal),
                 # so it never bloats a plain "am I wealthy" reading or touches its verdict.
@@ -190,18 +212,46 @@ async def chat(user_id: str, request: ChatRequest):
                     _b.topic in {"wealth", "finance", "money", "income"} for _b in topic_bundles)
                 _wants_timing = (intent.requires_transits or intent.entities.time_references)
                 if _is_wealth and _wants_timing:
-                    wealth_timing_text = format_wealth_timing_for_prompt(
-                        build_wealth_timing(chart, rules, datetime.now(timezone.utc)),
-                        datetime.now(timezone.utc),
+                    _w_windows = build_wealth_timing(chart, rules, _now, strengths=strengths)
+                    wealth_timing_text = await _with_double_transit(
+                        format_wealth_timing_for_prompt(_w_windows, _now), _w_windows, [2, 11],
                     )
                 # Career-timing — only for career questions that ask WHEN (same orthogonal gate).
                 _is_career = not _overview and any(
                     _b.topic in {"career", "profession", "job", "business"} for _b in topic_bundles)
                 if _is_career and _wants_timing:
-                    career_timing_text = format_career_timing_for_prompt(
-                        build_career_timing(chart, rules, datetime.now(timezone.utc)),
-                        datetime.now(timezone.utc),
+                    _c_windows = build_career_timing(chart, rules, _now, strengths=strengths)
+                    career_timing_text = await _with_double_transit(
+                        format_career_timing_for_prompt(_c_windows, _now), _c_windows, [10],
                     )
+                # GENERALIZED timing — every other TOPIC_HOUSE_MAP topic (children, education,
+                # property, foreign, health, ...) gets the same dasha-window machinery instead
+                # of falling back to a today's-sky transit read for a WHEN question.
+                if (_wants_timing and not _overview and not marriage_timing_text
+                        and not wealth_timing_text and not career_timing_text):
+                    for _b in topic_bundles:
+                        _t = _b.topic
+                        if _t not in TOPIC_HOUSE_MAP:
+                            continue
+                        _g_sig = topic_timing.generic_significators(chart, rules, _t)
+                        _g_windows = topic_timing.build_topic_timing(
+                            chart, rules, _g_sig, _now, strengths=strengths
+                        )
+                        _g_header = (
+                            f"[{_t.upper()} TIMING — the dasha periods that activate {_t} "
+                            "(deterministic; the antardasha is the trigger; a listed "
+                            "pratyantardasha narrows it to months). Present the MOST LIKELY "
+                            "window first with its date range and WHY.]"
+                        )
+                        generic_timing_text = topic_timing.format_topic_timing_for_prompt(
+                            _g_windows, _now, _g_header
+                        )
+                        if generic_timing_text:
+                            generic_timing_text = await _with_double_transit(
+                                generic_timing_text, _g_windows,
+                                TOPIC_HOUSE_MAP.get(_t, [])[:2],
+                            )
+                        break
                 # For timing / future-dated questions: gochara transits + forward dasha.
                 if intent.requires_transits or intent.entities.time_references:
                     target = resolve_transit_date(
@@ -228,7 +278,7 @@ async def chat(user_id: str, request: ChatRequest):
                 request.message, intent, chart, rules, topic_bundles, chunks,
                 memory, summaries, history, transit_report, future_dasha, descriptive,
                 life_overview_text, spouse_text, marriage_timing_text, wealth_timing_text,
-                career_timing_text, timing_lead,
+                career_timing_text, timing_lead, generic_timing=generic_timing_text,
             )
             async for token in synthesis_service.stream_response(messages):
                 full_response += token
