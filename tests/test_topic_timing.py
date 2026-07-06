@@ -156,3 +156,29 @@ def test_resolve_transit_date_month_aware():
     assert (d3.year, d3.month) == (2026, 12)
     d4 = resolve_transit_date(["2028"], now)
     assert (d4.year, d4.month) == (2028, 7)
+
+
+def test_project_from_tree_prefers_stored_prokerala_periods():
+    """Forward-dated questions must read Prokerala's stored tree, not local arithmetic."""
+    from services.dasha_projection import project_from_tree
+    dashas = [{
+        "name": "Venus",
+        "start": "2020-01-01T00:00:00+00:00", "end": "2040-01-01T00:00:00+00:00",
+        "antardasha": [
+            {"name": "Sun", "start": "2026-01-01T00:00:00+00:00", "end": "2027-01-01T00:00:00+00:00",
+             "pratyantardasha": [
+                 {"name": "Moon", "start": "2026-06-01T00:00:00+00:00", "end": "2026-08-15T00:00:00+00:00"},
+             ]},
+            {"name": "Moon", "start": "2027-01-01T00:00:00+00:00", "end": "2028-06-01T00:00:00+00:00"},
+        ],
+    }]
+    chart = _chart(dashas)
+    proj = project_from_tree(chart, datetime(2026, 7, 1, tzinfo=timezone.utc), current_antar="Sun")
+    assert proj is not None
+    assert proj.maha_lord == "Venus" and proj.antar_lord == "Sun"
+    assert proj.pratyantar_lord == "Moon"          # praty level read from the tree too
+    assert proj.is_future is False                  # same antar as current
+    proj2 = project_from_tree(chart, datetime(2027, 6, 1, tzinfo=timezone.utc), current_antar="Sun")
+    assert proj2.antar_lord == "Moon" and proj2.is_future is True
+    # Target beyond the tree -> None (caller falls back to arithmetic).
+    assert project_from_tree(chart, datetime(2050, 1, 1, tzinfo=timezone.utc)) is None

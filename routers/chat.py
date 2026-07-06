@@ -29,7 +29,7 @@ from services.transit_engine import (
 )
 from utils.astro_constants import TOPIC_HOUSE_MAP
 from services.dasha_analyzer import analyze_projected_dasha
-from services.dasha_projection import project_dasha
+from services.dasha_projection import project_dasha, project_from_tree
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -65,11 +65,15 @@ async def _build_transit_report(chart, target, topic_bundles):
 
 
 def _build_future_dasha(chart, rules, strengths, target, topic_bundles):
-    """Project the Vimshottari dasha to the target date and read it for the topic (#1)."""
+    """Resolve the dasha period active at the target date and read it for topic #1.
+    Prokerala's stored tree is AUTHORITATIVE; local Vimshottari arithmetic is only the
+    fallback for charts whose tree is missing or doesn't reach the target."""
     try:
         if not topic_bundles:
             return ""
-        proj = project_dasha(
+        proj = project_from_tree(
+            chart, target, current_antar=chart.dasha.antar_dasha_lord
+        ) or project_dasha(
             chart.dasha.maha_dasha_lord, chart.dasha.maha_dasha_start, target,
             current_antar=chart.dasha.antar_dasha_lord,
         )
@@ -355,6 +359,9 @@ async def chat(user_id: str, request: ChatRequest):
                 postdictions=postdiction_text,
             )
             async for token in synthesis_service.stream_response(messages):
+                # Deterministic style contract (no em/en dashes) enforced in code — the
+                # model imitates the dashes of its internal blocks despite instructions.
+                token = reading_quality.sanitize_style(token)
                 full_response += token
                 yield {"data": json.dumps({"type": "content", "content": token})}
             # If synthesis failed, it streamed a user-facing error sentinel (already shown to
@@ -370,7 +377,7 @@ async def chat(user_id: str, request: ChatRequest):
                                 len(missing), [s.label for s in missing])
                     addendum = await coverage.generate_addendum(missing)
                     if addendum:
-                        block = "\n\n" + addendum
+                        block = "\n\n" + reading_quality.sanitize_style(addendum)
                         full_response += block
                         yield {"data": json.dumps({"type": "content", "content": block})}
             # Topic-reading completeness: a mixed verdict must not be flattened into a
@@ -387,7 +394,7 @@ async def chat(user_id: str, request: ChatRequest):
                         pole_notes, request.message
                     )
                     if addendum:
-                        block = "\n\n" + addendum
+                        block = "\n\n" + reading_quality.sanitize_style(addendum)
                         full_response += block
                         yield {"data": json.dumps({"type": "content", "content": block})}
             # Anti-hallucination gate — BEFORE 'done', so a wrong placement/dasha claim is
@@ -402,7 +409,7 @@ async def chat(user_id: str, request: ChatRequest):
                     )
                     correction = faithfulness.format_corrections(contradictions)
                     if correction:
-                        block = "\n\n" + correction
+                        block = "\n\n" + reading_quality.sanitize_style(correction)
                         full_response += block
                         yield {"data": json.dumps({"type": "content", "content": block})}
             if synthesis_service.last_degraded:

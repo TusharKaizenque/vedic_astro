@@ -44,6 +44,23 @@ _BARNUM = [
 _SECTION1 = "**In plain language**"
 _SECTION2 = "**The astrology behind this**"
 
+# Em dash and horizontal bar read as a "pause" — become a comma. En dash, figure dash
+# and non-breaking hyphen are joiners — become a plain hyphen. (Fallback models emit the
+# whole unicode dash family, e.g. U+2011 in "inward‑seeking".)
+_PAUSE_DASHES = re.compile(r"\s*[—―]\s*")     # — ―
+_JOIN_DASHES = re.compile(r"[‐‑‒–−]")  # ‐ ‑ ‒ – −
+
+
+def sanitize_style(text: str) -> str:
+    """Deterministic style enforcement on model OUTPUT. The narrator sees em dashes all
+    over its internal evidence blocks and imitates them regardless of the style rule —
+    guaranteeing the contract in code beats asking nicely. Safe to apply per streamed
+    chunk (each target is a single character, so it can never split across chunks)."""
+    if not text:
+        return text
+    text = _PAUSE_DASHES.sub(", ", text)
+    return _JOIN_DASHES.sub("-", text)
+
 
 def quality_issues(text: str, *, full_reading: bool = True,
                    timing_expected: bool = False) -> list[str]:

@@ -44,6 +44,56 @@ def _parse_dt(value: str) -> datetime | None:
         return None
 
 
+def project_from_tree(
+    chart, target: datetime, current_antar: str = ""
+) -> DashaProjection | None:
+    """AUTHORITATIVE forward dasha: read the MD/AD/pratyantar containing `target` from
+    Prokerala's OWN stored dasha tree — zero local Vimshottari arithmetic. Local math
+    was once measured a full day off Prokerala's dates and can contradict the stored
+    tree the timing engines read; the strict house rule is that all calculations come
+    from Prokerala data. Returns None when the tree is absent or doesn't cover target
+    (caller may then fall back to the arithmetic projection)."""
+    from services.topic_timing import parse_dasha_dt
+
+    raw = getattr(chart, "raw_prokerala_response", None) or {}
+    data = raw.get("data", raw)
+    periods = data.get("dasha_periods") or []
+    if not periods:
+        return None
+    tgt = target if target.tzinfo else target.replace(tzinfo=None)
+
+    def _contains(item: dict) -> bool:
+        s, e = parse_dasha_dt(item.get("start")), parse_dasha_dt(item.get("end"))
+        if e is None:
+            return False
+        t = tgt if tgt.tzinfo else tgt.replace(tzinfo=e.tzinfo)
+        return (s is None or s <= t) and t < e
+
+    md = next((m for m in periods if _contains(m)), None)
+    if md is None:
+        return None
+    ads = md.get("antardasha", []) or []
+    ad = next((a for a in ads if _contains(a)), None)
+    if ad is None:
+        return None
+    pratys = ad.get("pratyantardasha", []) or []
+    pr = next((p for p in pratys if _contains(p)), None)
+
+    a_start = parse_dasha_dt(ad.get("start"))
+    a_end = parse_dasha_dt(ad.get("end"))
+    maha = str(md.get("name", ""))
+    antar = str(ad.get("name", ""))
+    return DashaProjection(
+        target=tgt.replace(tzinfo=None),
+        maha_lord=maha,
+        antar_lord=antar,
+        pratyantar_lord=str(pr.get("name", "")) if pr else antar,
+        antar_start=a_start.replace(tzinfo=None) if a_start else tgt.replace(tzinfo=None),
+        antar_end=a_end.replace(tzinfo=None) if a_end else tgt.replace(tzinfo=None),
+        is_future=bool(current_antar) and antar != current_antar,
+    )
+
+
 def project_dasha(
     maha_lord: str,
     maha_start: str,

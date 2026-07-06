@@ -104,3 +104,12 @@ def test_prompt_builder_floors():
     assert assistant_turns and "A previous long reading." in assistant_turns[0]["content"]
     # And it was trimmed to the per-turn cap, not included whole.
     assert len(assistant_turns[0]["content"]) < len(long_reading)
+
+
+def test_sanitize_style_removes_dashes():
+    from services.reading_quality import sanitize_style
+    assert sanitize_style("growth — and change — arrives") == "growth, and change, arrives"
+    assert sanitize_style("strong—willed") == "strong, willed"
+    assert sanitize_style("Mar 2027 – Sep 2027") == "Mar 2027 - Sep 2027"
+    assert "—" not in sanitize_style("a — b — c — d")
+    assert sanitize_style("") == ""
