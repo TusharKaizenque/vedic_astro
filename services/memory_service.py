@@ -228,16 +228,61 @@ async def save_prediction(user_id: str, topic: str, statement: str, question: st
         logger.warning("Prediction save failed for %s/%s", user_id, topic, exc_info=True)
 
 
-async def get_predictions(user_id: str, topics: list[str], limit: int = 4) -> list[dict]:
-    if not topics:
-        return []
+async def get_predictions(user_id: str, topics: list[str], limit: int = 6) -> list[dict]:
+    """Predictions on record for the active topics, plus ALL postdiction entries (their
+    confirmed/denied outcomes drive the birth-time-doubt hedge regardless of topic)."""
+    query: dict = {"user_id": user_id}
+    if topics:
+        query["$or"] = [{"topic": {"$in": topics}},
+                        {"topic": {"$regex": "^postdiction:"}}]
+    else:
+        query["topic"] = {"$regex": "^postdiction:"}
     try:
-        docs = await _predictions_collection().find(
-            {"user_id": user_id, "topic": {"$in": topics}}
-        ).sort("last_stated_at", -1).limit(limit).to_list(length=limit)
+        docs = await _predictions_collection().find(query) \
+            .sort("last_stated_at", -1).limit(limit).to_list(length=limit)
         return [{"topic": d.get("topic", ""), "statement": d.get("statement", ""),
                  "stated": d.get("last_stated_at"), "outcome": d.get("outcome", "unknown")}
                 for d in docs]
     except Exception:
         logger.warning("Prediction read failed; continuing without", exc_info=True)
         return []
+
+
+async def has_postdictions(user_id: str) -> bool:
+    try:
+        doc = await _predictions_collection().find_one(
+            {"user_id": user_id, "topic": {"$regex": "^postdiction:"}})
+        return doc is not None
+    except Exception:
+        return True    # on DB doubt, assume asked — never re-onboard repeatedly
+
+
+async def save_postdiction(user_id: str, topic: str, statement: str) -> None:
+    try:
+        await _predictions_collection().update_one(
+            {"user_id": user_id, "topic": f"postdiction:{topic}", "statement": statement},
+            {"$set": {"last_stated_at": _now()},
+             "$setOnInsert": {"created_at": _now(), "outcome": "asked"}},
+            upsert=True,
+        )
+    except Exception:
+        logger.warning("Postdiction save failed for %s", user_id, exc_info=True)
+
+
+async def resolve_asked_postdiction(user_id: str, outcome: str) -> bool:
+    """Attach the user's confirm/deny to the most recently ASKED postdiction.
+    Returns True if one was resolved."""
+    try:
+        docs = await _predictions_collection().find(
+            {"user_id": user_id, "topic": {"$regex": "^postdiction:"}, "outcome": "asked"}
+        ).sort("last_stated_at", -1).limit(1).to_list(length=1)
+        if not docs:
+            return False
+        await _predictions_collection().update_one(
+            {"_id": docs[0]["_id"]},
+            {"$set": {"outcome": outcome, "resolved_at": _now()}},
+        )
+        return True
+    except Exception:
+        logger.warning("Postdiction resolve failed for %s", user_id, exc_info=True)
+        return False

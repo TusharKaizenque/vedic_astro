@@ -21,7 +21,9 @@ from services.spouse_engine import build_spouse_profile, format_spouse_profile_f
 from services.marriage_timing import build_marriage_timing, format_marriage_timing_for_prompt
 from services.wealth_timing import build_wealth_timing, format_wealth_timing_for_prompt
 from services.career_timing import build_career_timing, format_career_timing_for_prompt
-from services import placement_focus, reading_quality, remedies, topic_timing, transit_calendar
+from services import (
+    placement_focus, postdiction, reading_quality, remedies, topic_timing, transit_calendar,
+)
 from services.transit_engine import (
     gochara_report, parse_transit_positions, resolve_transit_date,
 )
@@ -151,6 +153,13 @@ async def chat(user_id: str, request: ChatRequest):
             _rel = ((memory.personal_context.relationship_status or "")
                     if memory else "").lower()
             _already_married = "marri" in _rel and "unmarri" not in _rel
+
+            # If the previous turn asked a postdiction and this message answers it,
+            # record the outcome — each one is a data point in the accuracy corpus
+            # (and two denials trigger the birth-time-doubt hedge in the client card).
+            _pd_outcome = postdiction.detect_outcome(request.message)
+            if _pd_outcome and history:
+                _spawn(memory_service.resolve_asked_postdiction(user_id, _pd_outcome))
 
             def _best_window_statement(windows) -> str:
                 if not windows:
@@ -319,6 +328,20 @@ async def chat(user_id: str, request: ChatRequest):
             predictions = await memory_service.get_predictions(
                 user_id, [b.topic for b in (topic_bundles or [])],
             )
+            # FIRST consultation → postdiction onboarding: close the reading by naming one
+            # confident PAST-period indication and asking whether it happened. Confirmed →
+            # trust + track record; denied → birth-time doubt signal. Zero API cost.
+            postdiction_text = ""
+            if (chart and rules and not history
+                    and not await memory_service.has_postdictions(user_id)):
+                _pds = postdiction.build_postdictions(
+                    chart, rules, datetime.now(timezone.utc)
+                )
+                if _pds:
+                    postdiction_text = postdiction.format_postdictions_for_prompt(_pds)
+                    for _pd in _pds:
+                        _spawn(memory_service.save_postdiction(
+                            user_id, _pd.topic, _pd.statement))
             descriptive = intent_classifier.is_descriptive_query(mode_msg)
             # A "when …" question must LEAD with the time window, not bury it after a
             # description of what the area of life will be like.
@@ -329,6 +352,7 @@ async def chat(user_id: str, request: ChatRequest):
                 life_overview_text, spouse_text, marriage_timing_text, wealth_timing_text,
                 career_timing_text, timing_lead, generic_timing=generic_timing_text,
                 predictions=predictions, placement=placement_text, remedies=remedies_text,
+                postdictions=postdiction_text,
             )
             async for token in synthesis_service.stream_response(messages):
                 full_response += token

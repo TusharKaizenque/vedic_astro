@@ -132,6 +132,7 @@ def build(
     predictions: list | None = None,
     placement: str = "",
     remedies: str = "",
+    postdictions: str = "",
 ) -> list[dict]:
     budget = settings.prompt_token_budget
     sections = []
@@ -151,6 +152,10 @@ def build(
     memory_block = _memory_section(user_memory, session_summaries, predictions)
     if memory_block:
         sections.append(memory_block)
+
+    # First-consultation postdiction onboarding — tiny instruction block, high priority.
+    if postdictions:
+        sections.append(postdictions)
 
     # "WHEN …" question → the time window IS the answer. This directive sits right after the
     # chart (high priority) and overrides the default description-first SECTION 1 ordering, so
@@ -443,11 +448,26 @@ def _memory_section(
         for summary in summaries[:3]
     )
     if predictions:
-        lines.append(
-            "Predictions already on record for this person (STAY CONSISTENT with these — "
-            "repeat the same windows unless the analysis blocks contradict them):"
-        )
-        lines.extend(f"  - {p['topic']}: {p['statement']}" for p in predictions)
+        regular = [p for p in predictions if not p["topic"].startswith("postdiction:")]
+        post = [p for p in predictions if p["topic"].startswith("postdiction:")]
+        if regular:
+            lines.append(
+                "Predictions already on record for this person (STAY CONSISTENT with these — "
+                "repeat the same windows unless the analysis blocks contradict them):"
+            )
+            lines.extend(f"  - {p['topic']}: {p['statement']}" for p in regular)
+        confirmed = [p for p in post if p.get("outcome") == "confirmed"]
+        denied = [p for p in post if p.get("outcome") == "denied"]
+        if confirmed:
+            lines.append("Past-period indications this person CONFIRMED happened "
+                         "(cite as track record when natural):")
+            lines.extend(f"  - {p['statement']}" for p in confirmed[:2])
+        if len(denied) >= 2:
+            lines.append(
+                "CAUTION — this person DENIED two or more past-period indications: the "
+                "birth time may be imprecise. Present all timing as broader, softer windows "
+                "and invite them to double-check the exact birth time."
+            )
     return "\n".join(lines)
 
 
