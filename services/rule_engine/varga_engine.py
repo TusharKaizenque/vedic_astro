@@ -110,10 +110,30 @@ def _d30_trimsamsa(longitude: float) -> int:
     return _TRIMSAMSA_SIGN[ruler]
 
 
+def _d20_vimsamsa(longitude: float) -> int:
+    # BPHS: 1°30' parts; movable signs count from Aries, fixed from Sagittarius,
+    # dual from Leo. The spirituality/sadhana varga.
+    sign = _sign_index(longitude)
+    part = int(_deg_in_sign(longitude) // 1.5)           # 0..19
+    mod = sign % 3                                        # 0 movable, 1 fixed, 2 dual
+    start = 0 if mod == 0 else 8 if mod == 1 else 4       # Aries / Sagittarius / Leo
+    return (start + part) % 12
+
+
+def _d60_shashtiamsa(longitude: float) -> int:
+    # BPHS: 0°30' parts counted from the SIGN ITSELF (the standard Parashara/JHora
+    # computation). The deep-karma varga — most degree-sensitive of all (sign flips
+    # every 30 arc-minutes), so it demands an accurate birth time.
+    sign = _sign_index(longitude)
+    part = int(_deg_in_sign(longitude) * 2)              # 0..59
+    return (sign + part) % 12
+
+
 _VARGA_FUNCS = {
     "D2": _d2_hora, "D3": _d3_drekkana, "D4": _d4_chaturthamsa,
     "D7": _d7_saptamsa, "D9": _d9_navamsa, "D10": _d10_dasamsa,
-    "D12": _d12_dwadasamsa, "D24": _d24_chaturvimsamsa, "D30": _d30_trimsamsa,
+    "D12": _d12_dwadasamsa, "D20": _d20_vimsamsa, "D24": _d24_chaturvimsamsa,
+    "D30": _d30_trimsamsa, "D60": _d60_shashtiamsa,
 }
 
 

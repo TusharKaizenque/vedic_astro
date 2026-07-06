@@ -233,6 +233,11 @@ def build(
             _nak = format_nakshatra_section(chart, topic_bundles, broad=True)
             if _nak:
                 sections.append(_nak)
+        if chart:
+            from utils.panchanga import format_panchanga_for_prompt
+            _pan = format_panchanga_for_prompt(chart)
+            if _pan:
+                sections.append(_pan)
 
     # Descriptive question ("what is my spouse like?") — answer with traits, not a verdict.
     if descriptive:
@@ -299,6 +304,26 @@ def build(
             include_report=not bool(life_overview),
             include_dasha=not bool(life_overview) or i == 0,
         ))
+
+    # Divisional deep-dive — the topic's varga read AS ITS OWN CHART (varga lagna, the
+    # varga's own topic house, its lord). FOCUSED questions only: the most person-specific
+    # layer in the pipeline, and pure arithmetic on the stored longitudes.
+    if chart and bundles and not life_overview and not descriptive:
+        from services.varga_deep import format_varga_deep_for_prompt
+        b0 = bundles[0]
+        _vd = format_varga_deep_for_prompt(
+            chart, getattr(b0.significators, "relevant_varga", ""), getattr(b0, "topic", ""))
+        if _vd:
+            sections.append(_vd)
+
+    # Indu Lagna — the wealth lagna; only where money flow is the question.
+    _WEALTH_TOPICS = {"wealth", "finance", "money", "income"}
+    if chart and (life_overview or any(getattr(b, "topic", "") in _WEALTH_TOPICS
+                                       for b in bundles)):
+        from services.special_points import format_indu_lagna_for_prompt, indu_lagna
+        _il = format_indu_lagna_for_prompt(indu_lagna(chart))
+        if _il:
+            sections.append(_il)
 
     # Bhava-lord placements — how each life area plays out. Emitted as its OWN high-priority
     # section (right after the bundles, ahead of transit/rule-facts) and FOCUSED on the topic's

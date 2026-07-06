@@ -31,7 +31,9 @@ TOPIC_VARGA_MAP: dict[str, str] = {
     "wealth": "D2", "finance": "D2", "money": "D2",
     "education": "D24", "higher education": "D24",
     "property": "D4", "home": "D4",
-    "spirituality": "D9", "moksha": "D9",
+    # D20 Vimsamsa is the sadhana/upasana varga — the correct divisional lens for
+    # spiritual life (D9 was a stand-in before D20 existed in the varga engine).
+    "spirituality": "D20", "moksha": "D20",
 }
 
 # Which dusthana houses afflict each topic's primary houses

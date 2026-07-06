@@ -62,3 +62,55 @@ def format_bhrigu_bindu_for_prompt(bb: BhriguBindu | None) -> str:
         f"life's turning points cluster around {theme}. It activates when {bb.sign_lord}'s dasha "
         f"runs or a slow planet (Jupiter/Saturn/Rahu-Ketu) transits {bb.sign}."
     )
+
+
+# --- Indu Lagna (the wealth lagna, from the Uttara Kalamrita) ------------------------
+# Kala units per planet; the Indu Lagna is counted from the Moon by the combined kalas
+# of the 9th lord from the Lagna and the 9th lord from the Moon (mod 12). Planets in or
+# aspecting the Indu Lagna, and its lord's condition, show HOW wealth flows.
+_KALAS = {"Sun": 30, "Moon": 16, "Mars": 6, "Mercury": 8,
+          "Jupiter": 10, "Venus": 12, "Saturn": 1}
+
+
+@dataclass
+class InduLagna:
+    sign: str
+    house_from_lagna: int
+    lord: str
+    occupants: list[str]
+
+
+def indu_lagna(chart: NormalizedChart) -> InduLagna | None:
+    if chart.lagna_sign not in ZODIAC_SIGNS or chart.moon_sign not in ZODIAC_SIGNS:
+        return None
+    lagna_idx = ZODIAC_SIGNS.index(chart.lagna_sign)
+    moon_idx = ZODIAC_SIGNS.index(chart.moon_sign)
+    ninth_from_lagna_lord = SIGN_RULERS.get(ZODIAC_SIGNS[(lagna_idx + 8) % 12], "")
+    ninth_from_moon_lord = SIGN_RULERS.get(ZODIAC_SIGNS[(moon_idx + 8) % 12], "")
+    kalas = _KALAS.get(ninth_from_lagna_lord, 0) + _KALAS.get(ninth_from_moon_lord, 0)
+    if kalas <= 0:
+        return None
+    remainder = kalas % 12 or 12
+    il_idx = (moon_idx + remainder - 1) % 12       # counted inclusively from the Moon
+    sign = ZODIAC_SIGNS[il_idx]
+    occupants = [n for n, p in chart.planets.items()
+                 if p.sign == sign and n not in ("Rahu", "Ketu")]
+    return InduLagna(
+        sign=sign,
+        house_from_lagna=((il_idx - lagna_idx) % 12) + 1,
+        lord=SIGN_RULERS.get(sign, ""),
+        occupants=occupants,
+    )
+
+
+def format_indu_lagna_for_prompt(il: InduLagna | None) -> str:
+    if il is None:
+        return ""
+    occ = f"occupied by {', '.join(il.occupants)}" if il.occupants else "unoccupied"
+    return (
+        "[INDU LAGNA — the wealth lagna (Uttara Kalamrita), derived from the 9th lords' "
+        "kalas counted from the Moon]\n"
+        f"Indu Lagna falls in {il.sign} (the {_ord(il.house_from_lagna)} house from the "
+        f"lagna), lord {il.lord}, {occ} — benefics or a strong lord here mark the channel "
+        f"through which prosperity flows; affliction here shows where wealth leaks."
+    )
