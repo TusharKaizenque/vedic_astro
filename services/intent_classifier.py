@@ -196,11 +196,23 @@ _PLANET_NAMES = ("sun", "moon", "mars", "mercury", "jupiter", "venus", "saturn",
 _HOUSE_REF_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s+house\b", re.IGNORECASE)
 
 
+# A question about the USER'S OWN life ("my career", "will I...", "tell me about my
+# life") must ALWAYS load the chart — regardless of what the LLM classifier labels it.
+# A weaker classifier once tagged "tell me about my life" as general_astrology with
+# requires_chart=false: the entire deterministic pipeline (chart, signatures, verdicts)
+# was silently skipped and users got generic KB prose. Chart routing is too important
+# to leave to a model.
+_PERSONAL_RE = re.compile(
+    r"\b(my|mine|me\b|i\b|i'm|i am|will i|should i|am i|do i|can i|for me)\b",
+    re.IGNORECASE,
+)
+
+
 def _augment_topics(result: IntentResult, message: str) -> IntentResult:
     """Add any keyword-detected topic the classifier missed, so routing is robust.
     Also backstops PLANET and HOUSE entities deterministically — "what does my Saturn in
     the 10th house mean" must reach the placement path even when the LLM classifier
-    returns empty entities."""
+    returns empty entities. And force requires_chart for any personal question."""
     m = message.lower()
     existing = set(result.entities.topics)
     for topic, kws in _TOPIC_KEYWORDS_MAP.items():
@@ -214,6 +226,14 @@ def _augment_topics(result: IntentResult, message: str) -> IntentResult:
         h = int(hm.group(1))
         if 1 <= h <= 12 and h not in result.entities.houses:
             result.entities.houses.append(h)
+    # Personal-question backstop: their own life always needs their chart. Keyed on
+    # personal pronouns / overview phrasing ONLY — the classifier's `topics` field holds
+    # subject nouns even for general-knowledge questions ("what is a retrograde planet")
+    # and must not force a chart on those.
+    if not result.requires_chart and (
+        _PERSONAL_RE.search(message) or is_life_overview_query(message)
+    ):
+        result.requires_chart = True
     return result
 
 

@@ -77,3 +77,26 @@ def test_timing_backstop_preserves_existing_refs():
     r.entities.time_references = ["2030"]
     out = _augment_timing(r, "what about 2027 too")
     assert "2030" in out.entities.time_references and "2027" in out.entities.time_references
+
+
+def test_personal_question_always_requires_chart():
+    """A weak classifier once tagged 'tell me about my life' general_astrology with
+    requires_chart=False — the ENTIRE deterministic pipeline (chart, signatures,
+    verdicts) was silently skipped and users got generic KB prose. The deterministic
+    backstop must force the chart for personal questions and leave true
+    general-knowledge questions alone."""
+    from models.intent import IntentCategory, IntentEntities, IntentResult
+    from services.intent_classifier import _augment_topics
+
+    def mk(msg):
+        r = IntentResult(intent=IntentCategory.GENERAL_ASTROLOGY,
+                         entities=IntentEntities(), requires_chart=False)
+        return _augment_topics(r, msg)
+
+    assert mk("tell me about my life").requires_chart
+    assert mk("how is my career").requires_chart
+    assert mk("will I settle abroad?").requires_chart
+    assert mk("what does my future hold").requires_chart
+    # True general knowledge, no personal pronouns → chart NOT forced.
+    assert not mk("what is a retrograde planet").requires_chart
+    assert not mk("explain the significance of the 10th house").requires_chart

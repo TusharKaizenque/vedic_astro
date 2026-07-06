@@ -83,7 +83,8 @@ _SYSTEM_TOKENS = count_tokens(_SYSTEM_PROMPT)
 _HISTORY_FLOOR = 500
 
 
-def _render_bundle(bundle, multi: bool, descriptive: bool = False) -> list[str]:
+def _render_bundle(bundle, multi: bool, descriptive: bool = False,
+                   include_report: bool = True, include_dasha: bool = True) -> list[str]:
     """Render one topic: the plain LIFE OUTCOME first, then the astrological evidence.
 
     In DESCRIPTIVE mode (a 'what is X like' question) the favourable/challenged VERDICT and
@@ -106,13 +107,21 @@ def _render_bundle(bundle, multi: bool, descriptive: bool = False) -> list[str]:
         chain_text = format_chain_for_prompt(bundle.chain_analysis, bundle.topic)
         if chain_text:
             out.append(chain_text)
-    if bundle.dasha_analysis and not descriptive:
+    # On a broad reading the SAME running dasha was analyzed once per topic — four
+    # near-identical blocks. The first topic's analysis (plus the overview's dasha arc)
+    # says it all; the repeats crowded out chart-level facts.
+    if bundle.dasha_analysis and not descriptive and include_dasha:
         dasha_text = format_dasha_analysis_for_prompt(bundle.dasha_analysis)
         if dasha_text:
             out.append(dasha_text)
-    report_text = format_report_for_prompt(bundle.report) if bundle.report else ""
-    if report_text:
-        out.append(report_text)
+    # The full cited reasoning report is ~1000-1300 tokens PER TOPIC. On a broad
+    # life-overview reading four of them drowned everything else (signatures, the other
+    # domains, the depth layers) — the verdict + outcome + signatures already carry the
+    # conclusions there, so the report is reserved for focused single-topic readings.
+    if include_report:
+        report_text = format_report_for_prompt(bundle.report) if bundle.report else ""
+        if report_text:
+            out.append(report_text)
     return out
 
 
@@ -195,16 +204,35 @@ def build(
     if life_overview:
         sections.append(
             "[ANSWER MODE: LIFE OVERVIEW]\n"
-            "This is a BROAD life question. Give a holistic reading, not one topic. In PART 1 "
-            "(plain language) LEAD with the 'what stands out most strongly' themes from the "
-            "overview — these are whatever THIS chart emphasizes (could be wealth, power, "
-            "relationships, foreign life, research, service, spirituality, etc.; do not assume "
-            "any particular one). Then weave in: the person's core drives (strongest planets), "
-            "the life areas and their outlook, and the life arc across dasha chapters (what the "
-            "PAST periods brought, what the CURRENT and COMING periods emphasize). Use the LIFE "
-            "OVERVIEW block as the spine; surface the strongest themes prominently."
+            "This is a BROAD life question. Give a holistic reading, not one topic. Your "
+            "OPENING SENTENCE states the #1 STANDOUT SIGNATURE from the signatures block as a "
+            "plain confident statement about this person — NOT a time window, NOT 'most likely "
+            "between', NOT a generic transformation line, and NOT a life area that isn't #1. "
+            "The signatures are whatever THIS chart emphasizes (wealth, spirituality, power, "
+            "relationships, foreign life...) — follow their ranking exactly. After the ranked "
+            "signatures, weave in: the person's core drives (strongest planets), each life "
+            "area's outlook, and the life arc across dasha chapters. Use the LIFE OVERVIEW "
+            "block as the spine."
         )
         sections.append(life_overview)
+        # On a BROAD reading the chart-level identity facts (yogas, doshas, functional
+        # nature, nakshatra) belong right after the signature spine — they corroborate it.
+        # Leaving them at the tail meant budget-skipping removed them while four repeats
+        # of per-topic detail survived.
+        if rule_results:
+            _focus: set[str] = set()
+            for b in (topic_bundles or []):
+                sig = getattr(b, "significators", None)
+                if sig:
+                    _focus.update(getattr(sig, "karaka_planets", []) or [])
+                    _focus.update(f.planet for f in (getattr(sig, "factors", []) or []))
+            sections.append(format_rule_result_for_prompt(
+                rule_results, broad=True, focus_planets=_focus))
+        if chart and topic_bundles:
+            from services.nakshatra_analysis import format_nakshatra_section
+            _nak = format_nakshatra_section(chart, topic_bundles, broad=True)
+            if _nak:
+                sections.append(_nak)
 
     # Descriptive question ("what is my spouse like?") — answer with traits, not a verdict.
     if descriptive:
@@ -265,8 +293,12 @@ def build(
     if descriptive and spouse_profile:
         bundles = [b for b in bundles if getattr(b, "topic", "") not in _MARRIAGE]
     multi = len(bundles) > 1
-    for bundle in bundles:
-        sections.extend(_render_bundle(bundle, multi, descriptive))
+    for i, bundle in enumerate(bundles):
+        sections.extend(_render_bundle(
+            bundle, multi, descriptive,
+            include_report=not bool(life_overview),
+            include_dasha=not bool(life_overview) or i == 0,
+        ))
 
     # Bhava-lord placements — how each life area plays out. Emitted as its OWN high-priority
     # section (right after the bundles, ahead of transit/rule-facts) and FOCUSED on the topic's
@@ -317,9 +349,10 @@ def build(
             sections.append(transit_text)
 
     # Nakshatra (lunar-mansion) layer — chart-level, part of the technical evidence.
-    if chart and bundles:
+    # (On broad readings it was already emitted just after the overview spine.)
+    if chart and bundles and not life_overview:
         from services.nakshatra_analysis import format_nakshatra_section
-        nak_text = format_nakshatra_section(chart, bundles, broad=bool(life_overview))
+        nak_text = format_nakshatra_section(chart, bundles, broad=False)
         if nak_text:
             sections.append(nak_text)
 
@@ -351,9 +384,9 @@ def build(
     # (Natal chart is already at the top as the authoritative block.)
 
     # Deterministic rule engine facts — relevance-gated: the topic's significators (karakas +
-    # factor planets) get divisional-strength/avastha detail on a focused question; a broad
-    # reading shows all standouts.
-    if rule_results:
+    # factor planets) get divisional-strength/avastha detail on a focused question.
+    # (On broad readings this block was already emitted just after the overview spine.)
+    if rule_results and not life_overview:
         focus_planets: set[str] = set()
         for b in bundles:
             sig = getattr(b, "significators", None)
@@ -361,7 +394,7 @@ def build(
                 focus_planets.update(getattr(sig, "karaka_planets", []) or [])
                 focus_planets.update(f.planet for f in (getattr(sig, "factors", []) or []))
         sections.append(format_rule_result_for_prompt(
-            rule_results, broad=bool(life_overview), focus_planets=focus_planets))
+            rule_results, broad=False, focus_planets=focus_planets))
 
     # Fallback: no topic bundles (e.g. no chart) — show raw KB chunks
     if not bundles and chunks:
@@ -401,27 +434,35 @@ def build(
 
 
 def _fit_sections(sections: list[str], budget: int) -> list[str]:
-    """Keep whole sections in priority order (highest first) until the budget is reached;
-    drop the lower-priority tail entirely rather than severing a block mid-text. The single
-    highest-priority block is character-trimmed only if it alone exceeds the budget."""
+    """Keep whole sections in priority order (highest first) until the budget is filled.
+
+    An oversized section is SKIPPED and packing CONTINUES with the later, smaller ones —
+    the old abort-on-first-overflow meant one fat mid-priority block (a 1300-token
+    reasoning report) silently killed EVERY section behind it: on a life overview the
+    model saw one topic out of four and the reading went vague. Whole blocks only —
+    never sever a citation mid-sentence. The single highest-priority block is
+    character-trimmed if it alone exceeds the budget."""
     sep = count_tokens("\n\n---\n\n")
     kept: list[str] = []
     used = 0
+    skipped = 0
     for section in sections:
         cost = count_tokens(section) + (sep if kept else 0)
         if used + cost <= budget:
             kept.append(section)
             used += cost
         elif not kept:
-            # Highest-priority block alone exceeds budget — trim just this one and stop.
+            # Highest-priority block alone exceeds budget — trim just this one.
             kept.append(trim_to_budget(section, budget))
-            logger.warning("Prompt budget: top block trimmed; %d lower block(s) dropped",
-                           len(sections) - 1)
-            return kept
+            used = budget
+            skipped += 1
         else:
-            logger.info("Prompt budget: dropped %d lower-priority block(s) to fit",
-                        len(sections) - len(kept))
-            return kept
+            skipped += 1
+            if budget - used < 60:   # effectively full — stop scanning
+                break
+    if skipped:
+        logger.info("Prompt budget: skipped %d block(s) that didn't fit (%d/%d tokens used)",
+                    skipped, used, budget)
     return kept
 
 

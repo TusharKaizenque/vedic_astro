@@ -374,12 +374,18 @@ def format_signatures_for_prompt(signatures: list[ChartSignature]) -> str:
     if not chosen:
         return ""
     lines = [
-        "[STANDOUT CHART SIGNATURES — highly-supported, specific to THIS person.",
-        "LEAD the reading with these. Each is backed by multiple corroborating factors; state",
-        "the conclusion plainly and weave in the evidence. Do NOT water these into generic lines.]",
+        "[STANDOUT CHART SIGNATURES — highly-supported, specific to THIS person, RANKED",
+        "STRONGEST FIRST. Keep the normal two-section format; the FIRST SENTENCE right",
+        "after the '**In plain language**' header must state signature #1 as a plain",
+        "confident statement about this person (e.g. \"The strongest pattern in your chart",
+        "is ...\"). Never open with a time phrase (\"Most likely between...\") or with a",
+        "life area that is not #1. Then cover the remaining signatures in ranked order",
+        "before the per-domain material. Each signature is backed by multiple corroborating",
+        "factors; state the conclusion plainly and weave in the evidence. Do NOT water",
+        "these into generic lines.]",
     ]
-    for s in chosen:
-        lines.append(f"- {s.label} [{s.polarity}; confidence: {s.confidence}]")
+    for rank, s in enumerate(chosen, 1):
+        lines.append(f"#{rank} {s.label} [{s.polarity}; confidence: {s.confidence}]")
         for e in s.evidence:
             lines.append(f"    • {e}")
     note = _tension_note(chosen)
