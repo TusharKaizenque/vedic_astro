@@ -102,7 +102,7 @@ async def _stream_reading(client: httpx.AsyncClient, user: str, question: str) -
 
 async def _judge(prompt: str) -> dict:
     model = settings.openai_checker_model or settings.openai_classifier_model
-    kwargs = {"reasoning_effort": "low"} if "gpt-oss" in model else {}
+    kwargs = {"extra_body": {"reasoning_effort": "low"}} if "gpt-oss" in model else {}
     resp = await get_llm_client().chat.completions.create(
         model=model, messages=[{"role": "user", "content": prompt}],
         temperature=0.0, max_tokens=300, **kwargs,

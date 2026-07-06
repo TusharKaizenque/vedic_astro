@@ -32,9 +32,10 @@ def is_error_reply(text: str) -> bool:
 
 def _model_kwargs(model: str) -> dict:
     """Per-model extras. gpt-oss-* on Groq are reasoning models: pin the effort so latency
-    stays predictable (their answer still streams via delta.content; reasoning is separate)."""
+    stays predictable (their answer still streams via delta.content; reasoning is separate).
+    Passed via extra_body — older openai SDKs reject reasoning_effort as a named kwarg."""
     if "gpt-oss" in model:
-        return {"reasoning_effort": settings.gpt_oss_reasoning_effort}
+        return {"extra_body": {"reasoning_effort": settings.gpt_oss_reasoning_effort}}
     return {}
 
 

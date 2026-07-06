@@ -113,7 +113,7 @@ async def _run_addendum(user_content: str) -> str:
     for model in (settings.openai_checker_model or settings.openai_classifier_model,
                   settings.openai_synthesis_model):
         try:
-            kwargs = {"reasoning_effort": settings.gpt_oss_reasoning_effort} \
+            kwargs = {"extra_body": {"reasoning_effort": settings.gpt_oss_reasoning_effort}} \
                 if "gpt-oss" in model else {}
             resp = await get_llm_client().chat.completions.create(
                 model=model,
