@@ -21,7 +21,7 @@ from services.spouse_engine import build_spouse_profile, format_spouse_profile_f
 from services.marriage_timing import build_marriage_timing, format_marriage_timing_for_prompt
 from services.wealth_timing import build_wealth_timing, format_wealth_timing_for_prompt
 from services.career_timing import build_career_timing, format_career_timing_for_prompt
-from services import placement_focus, remedies, topic_timing, transit_calendar
+from services import placement_focus, reading_quality, remedies, topic_timing, transit_calendar
 from services.transit_engine import (
     gochara_report, parse_transit_positions, resolve_transit_date,
 )
@@ -384,6 +384,18 @@ async def chat(user_id: str, request: ChatRequest):
             if synthesis_service.last_degraded:
                 logger.warning("Reading for user %s produced by a DEGRADED fallback model",
                                user_id)
+            # Per-turn quality telemetry (cheap, deterministic): leaked labels, Barnum
+            # filler, missing sections, undated timing answers — regressions show up in
+            # logs long before users complain.
+            if full_response and not synthesis_failed and chart is not None:
+                _q_issues = reading_quality.quality_issues(
+                    full_response,
+                    full_reading=bool(topic_bundles or life_overview_text),
+                    timing_expected=timing_lead,
+                )
+                if _q_issues:
+                    logger.warning("Reading quality issues for user %s: %s",
+                                   user_id, _q_issues)
             yield {"data": json.dumps({"type": "done"})}
             completed = True
             persist = not synthesis_failed   # save only a genuine, complete reading
