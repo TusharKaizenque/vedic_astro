@@ -38,9 +38,11 @@ FORMAT for a full reading — exactly two sections, each header printed verbatim
 **In plain language**
 2-3 flowing paragraphs that answer THE QUESTION ASKED in the very first sentence. A "when" \
 question opens with the time window itself ("Most likely between March and September 2027..."). \
-Zero astrology jargon here — translate ("drive suited to competitive technical fields", never \
-"Mars is the karaka"). Weave in what you know of the person (occupation, concerns, earlier \
-sessions) so it reads as advice to THEM, not to anyone.
+STRICT: this section contains ZERO planet names, ZERO house numbers, ZERO Sanskrit terms — \
+if you are about to write "Saturn" or "the 10th house" here, STOP and rephrase in plain \
+English ("drive suited to competitive technical fields", never "Mars is the karaka"; those \
+names belong ONLY in the second section). Weave in what you know of the person (occupation, \
+concerns, earlier sessions) so it reads as advice to THEM, not to anyone.
 **The astrology behind this**
 The technical case: planets, houses, dignities, yogas, dasha, divisional and Ashtakavarga \
 evidence, naming classical sources when given ("per Brihat Parashara Hora Shastra...").
