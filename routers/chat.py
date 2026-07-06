@@ -21,7 +21,7 @@ from services.spouse_engine import build_spouse_profile, format_spouse_profile_f
 from services.marriage_timing import build_marriage_timing, format_marriage_timing_for_prompt
 from services.wealth_timing import build_wealth_timing, format_wealth_timing_for_prompt
 from services.career_timing import build_career_timing, format_career_timing_for_prompt
-from services import topic_timing, transit_calendar
+from services import placement_focus, remedies, topic_timing, transit_calendar
 from services.transit_engine import (
     gochara_report, parse_transit_positions, resolve_transit_date,
 )
@@ -129,6 +129,8 @@ async def chat(user_id: str, request: ChatRequest):
             wealth_timing_text = ""
             career_timing_text = ""
             generic_timing_text = ""
+            placement_text = ""
+            remedies_text = ""
             # A pure continuation ("tell me more") carries no framing of its own — resolve the
             # answer mode against the substantive question it continues, so the reading doesn't
             # silently flip from descriptive/overview back to a default verdict on a follow-up.
@@ -286,6 +288,18 @@ async def chat(user_id: str, request: ChatRequest):
                                 _pending_predictions.append(
                                     (_t, _best_window_statement(_g_windows)))
                         break
+                # Asked-about placements ("what does my Saturn / 10th house mean") get a
+                # dedicated dossier — these questions used to collapse into a generic
+                # topic reading that often never mentioned the asked-about planet.
+                if intent.entities.planets or intent.entities.houses:
+                    placement_text = placement_focus.build_placement_block(
+                        chart, rules, intent.entities.planets, intent.entities.houses
+                    )
+                # Grounded remedies — only when asked, only from detected afflictions.
+                if remedies.wants_remedies(request.message):
+                    remedies_text = remedies.build_remedies_block(
+                        rules, [getattr(_b, "assessment", None) for _b in topic_bundles]
+                    )
                 # For timing / future-dated questions: gochara transits + forward dasha.
                 if intent.requires_transits or intent.entities.time_references:
                     target = resolve_transit_date(
@@ -314,7 +328,7 @@ async def chat(user_id: str, request: ChatRequest):
                 memory, summaries, history, transit_report, future_dasha, descriptive,
                 life_overview_text, spouse_text, marriage_timing_text, wealth_timing_text,
                 career_timing_text, timing_lead, generic_timing=generic_timing_text,
-                predictions=predictions,
+                predictions=predictions, placement=placement_text, remedies=remedies_text,
             )
             async for token in synthesis_service.stream_response(messages):
                 full_response += token

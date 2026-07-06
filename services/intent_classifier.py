@@ -163,25 +163,57 @@ def is_descriptive_query(message: str) -> bool:
 # guarantees the right topic bundle (and thus the spouse engine, wealth analysis, etc.).
 _TOPIC_KEYWORDS_MAP: dict[str, tuple[str, ...]] = {
     "marriage": ("spouse", "wife", "husband", "partner", "marriage", "married", "marry",
-                 "relationship", "fiance", "fiancé", "girlfriend", "boyfriend", "divorce"),
+                 "relationship", "fiance", "fiancé", "girlfriend", "boyfriend", "divorce",
+                 "love life", "romance", "romantic", "love marriage", "arranged marriage",
+                 "second marriage", "remarr", "soulmate", "wedding"),
     "career": ("career", "job", "profession", "occupation", "business", "promotion", "raise",
-               "appraisal", "workplace", "employment", "work life"),
-    "wealth": ("wealth", "money", "finance", "financial", "rich", "income", "fortune", "savings"),
-    "health": ("health", "illness", "disease", "ailment", "sickness"),
-    "children": ("children", "child", "kids", "son", "daughter", "pregnan", "progeny", "conceive"),
-    "education": ("education", "study", "studies", "exam", "college", "academic", "degree"),
+               "appraisal", "workplace", "employment", "work life", "startup",
+               "entrepreneur", "switch compan", "change of job", "job change"),
+    "wealth": ("wealth", "money", "finance", "financial", "rich", "income", "fortune",
+               "savings", "salary", "investment", "loan", "debt", "earn"),
+    "health": ("health", "illness", "disease", "ailment", "sickness", "surgery",
+               "operation", "medical", "hospital", "chronic", "accident prone"),
+    "children": ("children", "child", "kids", "son", "daughter", "pregnan", "progeny",
+                 "conceive", "childbirth", "baby", "fertility", "offspring"),
+    "education": ("education", "study", "studies", "exam", "college", "academic", "degree",
+                  "higher studies", "masters", "phd", "entrance"),
     "spirituality": ("spiritual", "spirituality", "moksha", "occult", "meditation", "enlighten"),
+    # Long-tail topics that previously fell through to a generic (often career) reading:
+    "foreign": ("foreign", "abroad", "overseas", "immigration", "visa", "settle outside",
+                "relocat", "migrate", "onsite", "green card"),
+    "property": ("property", "real estate", "buy a house", "buy a home", "buying a house",
+                 "buy a flat", "buy an apartment", "purchase a house", "plot of land",
+                 "own house", "own home", "vehicle purchase", "buy a car"),
+    "litigation": ("court case", "lawsuit", "litigation", "legal battle", "legal case",
+                   "legal dispute", "court matter"),
+    "government": ("government job", "govt job", "civil service", "sarkari", "upsc",
+                   "ias", "ips", "public sector"),
 }
 
 
+_PLANET_NAMES = ("sun", "moon", "mars", "mercury", "jupiter", "venus", "saturn",
+                 "rahu", "ketu")
+_HOUSE_REF_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s+house\b", re.IGNORECASE)
+
+
 def _augment_topics(result: IntentResult, message: str) -> IntentResult:
-    """Add any keyword-detected topic the classifier missed, so routing is robust."""
+    """Add any keyword-detected topic the classifier missed, so routing is robust.
+    Also backstops PLANET and HOUSE entities deterministically — "what does my Saturn in
+    the 10th house mean" must reach the placement path even when the LLM classifier
+    returns empty entities."""
     m = message.lower()
     existing = set(result.entities.topics)
     for topic, kws in _TOPIC_KEYWORDS_MAP.items():
         if topic not in existing and any(k in m for k in kws):
             result.entities.topics.append(topic)
             existing.add(topic)
+    for p in _PLANET_NAMES:
+        if re.search(rf"\b{p}\b", m) and p.capitalize() not in result.entities.planets:
+            result.entities.planets.append(p.capitalize())
+    for hm in _HOUSE_REF_RE.finditer(message):
+        h = int(hm.group(1))
+        if 1 <= h <= 12 and h not in result.entities.houses:
+            result.entities.houses.append(h)
     return result
 
 

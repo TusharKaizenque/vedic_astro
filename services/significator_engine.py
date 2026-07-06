@@ -582,7 +582,9 @@ def _intent_to_topic(intent: IntentCategory) -> str:
         IntentCategory.YOGA_QUERY: "general",
         IntentCategory.TIMING_QUERY: "general",
         IntentCategory.PLACEMENT_INTERPRETATION: "general",
-        IntentCategory.TOPIC_READING: "career",
+        # A topicless TOPIC_READING used to silently become a CAREER reading — a confident
+        # answer to a question that was never asked. "general" (lagna/self) is honest.
+        IntentCategory.TOPIC_READING: "general",
         IntentCategory.GENERAL_ASTROLOGY: "general",
     }
     return mapping.get(intent, "general")

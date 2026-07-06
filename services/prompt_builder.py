@@ -130,6 +130,8 @@ def build(
     timing_lead: bool = False,
     generic_timing: str = "",
     predictions: list | None = None,
+    placement: str = "",
+    remedies: str = "",
 ) -> list[dict]:
     budget = settings.prompt_token_budget
     sections = []
@@ -169,6 +171,10 @@ def build(
             "harmonious' — lead with the date. Use the matching [… TIMING] block below for the "
             "windows; frame them as ranges of months, never a single exact day."
         )
+
+    # Asked-about placement dossier — high priority: the user asked about THIS placement.
+    if placement:
+        sections.append(placement)
 
     # Whole-life synthesis — leads broad "my life / my future" answers.
     if life_overview:
@@ -246,6 +252,10 @@ def build(
     multi = len(bundles) > 1
     for bundle in bundles:
         sections.extend(_render_bundle(bundle, multi, descriptive))
+
+    # Grounded remedies — only present when the user asked for remedies.
+    if remedies:
+        sections.append(remedies)
 
     # Forward-looking dasha projection — for future-dated questions ("...in 2027?").
     if future_dasha:

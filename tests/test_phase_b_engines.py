@@ -140,8 +140,9 @@ def test_topic_resolver_normalizes_freeform():
     assert _resolve_topic(mk(["should I start a startup"])) == "business"
     assert _resolve_topic(mk([], ["my profession"])) == "career"
     assert _resolve_topic(mk(["wealth and money"])) == "wealth"
-    # Unknown free-form falls back to intent default, never silently to house [1]
-    assert _resolve_topic(mk(["xyzzy"])) == "career"  # TOPIC_READING default
+    # Unknown free-form falls back to the intent default — now "general" (lagna/self),
+    # never a silent CAREER reading for a question that never mentioned career.
+    assert _resolve_topic(mk(["xyzzy"])) == "general"  # TOPIC_READING default
 
 
 def test_resolve_topics_multi():
