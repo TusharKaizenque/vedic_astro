@@ -186,9 +186,11 @@ def build_topic_timing(
 
 
 def _fmt_range(start: datetime | None, end: datetime | None) -> str:
-    sd = start.strftime("%b %Y") if start else "—"
-    ed = end.strftime("%b %Y") if end else "—"
-    return f"{sd} – {ed}"
+    # "to", not a dash: the narrator mirrors the blocks' formatting, and the user-facing
+    # style contract bans dash-joined ranges.
+    sd = start.strftime("%b %Y") if start else "start unknown"
+    ed = end.strftime("%b %Y") if end else "end unknown"
+    return f"{sd} to {ed}"
 
 
 def format_topic_timing_for_prompt(

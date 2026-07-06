@@ -165,9 +165,9 @@ async def chat(user_id: str, request: ChatRequest):
                 if not windows:
                     return ""
                 best = max(windows, key=lambda w: w.score)
-                sd = best.start.strftime("%b %Y") if best.start else "—"
-                ed = best.end.strftime("%b %Y") if best.end else "—"
-                return f"most likely {sd} – {ed} ({best.maha_lord} MD / {best.antar_lord} AD)"
+                sd = best.start.strftime("%b %Y") if best.start else "?"
+                ed = best.end.strftime("%b %Y") if best.end else "?"
+                return f"most likely {sd} to {ed} ({best.maha_lord} MD / {best.antar_lord} AD)"
 
             if chart and rules:
                 strengths = compute_all_strengths(chart)

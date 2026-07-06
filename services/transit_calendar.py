@@ -127,7 +127,7 @@ def _fmt_months(months: list[str]) -> str:
     parts = []
     for s, e in runs:
         parts.append(s.strftime("%b %Y") if s == e
-                     else f"{s.strftime('%b %Y')} – {e.strftime('%b %Y')}")
+                     else f"{s.strftime('%b %Y')} to {e.strftime('%b %Y')}")
     return ", ".join(parts)
 
 

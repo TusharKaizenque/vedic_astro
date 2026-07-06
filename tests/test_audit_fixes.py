@@ -125,7 +125,7 @@ def test_timing_question_leads_with_window():
     )
     ctx = "\n".join(m["content"] for m in msgs)
     assert "ANSWER THE 'WHEN' FIRST" in ctx
-    assert "VERY FIRST sentence" in ctx
+    assert "open directly with the most likely window" in ctx
 
     # Quality question (timing_lead False) → no answer-first directive even if a block exists.
     msgs2 = prompt_builder.build(

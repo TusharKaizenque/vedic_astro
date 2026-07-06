@@ -66,8 +66,16 @@ def quality_issues(text: str, *, full_reading: bool = True,
             issues.append(f"Barnum filler present: {phrase!r}")
             break
 
+    # Style contract: the user explicitly banned em dashes in readings.
+    em_dashes = text.count("—")
+    if em_dashes > 2:
+        issues.append(f"em-dash overuse: {em_dashes} occurrences (style contract: none)")
+
     if full_reading:
-        if _SECTION1 not in text:
+        # Timing readings deliberately open with the dated answer instead of the
+        # section-1 header (the window IS the plain-language lead); only the technical
+        # header is required there.
+        if _SECTION1 not in text and not timing_expected:
             issues.append("missing '**In plain language**' section header")
         if _SECTION2 not in text:
             issues.append("missing '**The astrology behind this**' section header")

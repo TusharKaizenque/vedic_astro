@@ -50,7 +50,14 @@ gets a greeting. The two-section format is for full readings only.
 QUALITY RULES:
 1. SPECIFIC TO THIS CHART. Every claim must trace to a factor in the blocks (a named planet, \
 house, dignity, yoga, or period). If the blocks don't support a statement, omit it — no \
-horoscope-column filler ("you are hardworking and face ups and downs") that fits anyone.
+horoscope-column filler ("you are hardworking and face ups and downs") that fits anyone. \
+LEAD with what the chart supports MOST STRONGLY: the factors backed by several independent \
+testimonies (verdict dominant factors, signatures, corroborated windows) come first and get \
+the most words; weakly-supported side notes come last or not at all. In the technical \
+section, NAME the actual planets, houses and periods — never write "a well-placed planet" \
+when the blocks name it.
+STYLE: warm, direct, plain sentences. Never use the em-dash character in your reply; write \
+separate sentences or use commas instead. Date ranges read "Mar 2027 to Sep 2027".
 2. CONSISTENT. The blocks are recomputed deterministically and identical on every re-ask — \
 give the SAME core judgment for the same question; add grounded detail, never drift or reverse.
 3. HONEST TENSION. Where a real strength and a real challenge coexist, present both in both \
@@ -166,15 +173,18 @@ def build(
         sections.append(
             "[ANSWER MODE: TIMING — ANSWER THE 'WHEN' FIRST]\n"
             "The user asked a TIMING question (when / what time / how long until / what age). "
-            "The TIME WINDOW is the answer they came for. Your VERY FIRST sentence in the plain-"
-            "language section MUST state the most likely window as a month-to-month range with "
-            "the year(s) — e.g. \"The most likely window is roughly between March and September "
-            "2027.\" Then give the next one or two alternative windows, and a single plain-"
-            "language line on WHY (the period that activates it). ONLY AFTER the timing is fully "
-            "stated may you briefly (2-3 sentences) describe what that area of life / that period "
-            "will be like. Do NOT open with a description, a verdict, or 'your marriage will be "
-            "harmonious' — lead with the date. Use the matching [… TIMING] block below for the "
-            "windows; frame them as ranges of months, never a single exact day."
+            "The TIME WINDOW is the answer they came for. For THIS answer mode the format is: "
+            "open directly with the most likely window (no section header) as a month-to-month "
+            "range with the year(s) — e.g. \"The most likely window is between March and "
+            "September 2027.\" — in PLAIN language (say 'the period of the marriage significator' "
+            "style translations, keep deep jargon for the technical section). "
+            "Then give the next one or two alternative windows, and a single plain-language "
+            "line on WHY (the period that activates it). ONLY AFTER the timing is fully stated "
+            "may you briefly (2-3 sentences) describe what that area of life / that period will "
+            "be like. Do NOT open with a description, a verdict, or 'your marriage will be "
+            "harmonious' — lead with the date. Close with the technical case under the "
+            "'**The astrology behind this**' header as usual. Use the matching [… TIMING] block "
+            "below for the windows; frame them as ranges of months, never a single exact day."
         )
 
     # Asked-about placement dossier — high priority: the user asked about THIS placement.
@@ -270,8 +280,10 @@ def build(
         if bhava_text:
             sections.append(bhava_text)
 
-    # Sudarshana Chakra — confirm the topic's primary house from Lagna, Moon AND Sun together.
-    if chart and bundles:
+    # Sudarshana Chakra — tri-reference confirmation. BROAD readings only: on a focused
+    # question these secondary confirmations diluted the strongest-signal factors (the
+    # documented failure mode of the first depth build).
+    if chart and bundles and life_overview:
         from services.sudarshana import format_sudarshana_for_prompt, sudarshana_reading
         b0 = bundles[0]
         houses0 = getattr(b0.significators, "primary_houses", []) or []
@@ -281,8 +293,8 @@ def build(
             if sud:
                 sections.append(sud)
 
-    # WHEN the chart's strongest yogas fructify — their forming planets' upcoming dasha windows.
-    if chart and rule_results and getattr(rule_results, "yoga_readings", None):
+    # WHEN the chart's strongest yogas fructify — broad readings only (same lean rule).
+    if chart and life_overview and rule_results and getattr(rule_results, "yoga_readings", None):
         from datetime import datetime, timezone
         from services.rule_engine.yoga_analysis import format_yoga_timing_for_prompt
         yoga_timing = format_yoga_timing_for_prompt(
@@ -314,9 +326,7 @@ def build(
     # Arudha Lagna (public image) — a DISTINCT signal from house strength: the perceived
     # standing/affluence/public face. Fires for image-relevant topics and life readings,
     # NOT where public image is noise (health, children, education, spirituality).
-    _AL_TOPICS = {"career", "profession", "job", "business", "wealth", "finance", "money",
-                  "income", "marriage", "fame", "reputation", "status", "politics",
-                  "government", "self"}
+    _AL_TOPICS = {"fame", "reputation", "status", "politics", "government", "self"}
     if chart and (life_overview or any(getattr(b, "topic", "") in _AL_TOPICS for b in bundles)):
         from services.arudha_analysis import build_arudha_reading, format_arudha_for_prompt
         al_text = format_arudha_for_prompt(build_arudha_reading(chart))
@@ -331,7 +341,7 @@ def build(
             sections.append(bb_text)
 
     # Karakamsha (soul purpose) — for purpose/spirituality topics and whole-life readings.
-    _PURPOSE_TOPICS = {"spirituality", "moksha", "purpose", "dharma", "general", "self"}
+    _PURPOSE_TOPICS = {"spirituality", "moksha", "purpose", "dharma"}
     if chart and (life_overview or any(getattr(b, "topic", "") in _PURPOSE_TOPICS for b in bundles)):
         from services.karakamsha import build_karakamsha, format_karakamsha_for_prompt
         ks_text = format_karakamsha_for_prompt(build_karakamsha(chart))
