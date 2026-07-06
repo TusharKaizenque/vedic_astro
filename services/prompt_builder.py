@@ -253,6 +253,38 @@ def build(
     for bundle in bundles:
         sections.extend(_render_bundle(bundle, multi, descriptive))
 
+    # Bhava-lord placements — how each life area plays out. Emitted as its OWN high-priority
+    # section (right after the bundles, ahead of transit/rule-facts) and FOCUSED on the topic's
+    # houses, so this depth survives token-budget trimming.
+    if rule_results and getattr(rule_results, "bhava_lords", None):
+        from services.rule_engine.bhava_lords import format_bhava_lords_for_prompt
+        focus = []
+        for b in bundles:
+            focus.extend(getattr(b.significators, "primary_houses", []) or [])
+        bhava_text = format_bhava_lords_for_prompt(rule_results.bhava_lords, focus or None)
+        if bhava_text:
+            sections.append(bhava_text)
+
+    # Sudarshana Chakra — confirm the topic's primary house from Lagna, Moon AND Sun together.
+    if chart and bundles:
+        from services.sudarshana import format_sudarshana_for_prompt, sudarshana_reading
+        b0 = bundles[0]
+        houses0 = getattr(b0.significators, "primary_houses", []) or []
+        if houses0:
+            sud = format_sudarshana_for_prompt(
+                sudarshana_reading(chart, houses0[0]), getattr(b0, "topic", "this"))
+            if sud:
+                sections.append(sud)
+
+    # WHEN the chart's strongest yogas fructify — their forming planets' upcoming dasha windows.
+    if chart and rule_results and getattr(rule_results, "yoga_readings", None):
+        from datetime import datetime, timezone
+        from services.rule_engine.yoga_analysis import format_yoga_timing_for_prompt
+        yoga_timing = format_yoga_timing_for_prompt(
+            chart, rule_results.yoga_readings, datetime.now(timezone.utc))
+        if yoga_timing:
+            sections.append(yoga_timing)
+
     # Grounded remedies — only present when the user asked for remedies.
     if remedies:
         sections.append(remedies)
@@ -270,15 +302,51 @@ def build(
     # Nakshatra (lunar-mansion) layer — chart-level, part of the technical evidence.
     if chart and bundles:
         from services.nakshatra_analysis import format_nakshatra_section
-        nak_text = format_nakshatra_section(chart, bundles)
+        nak_text = format_nakshatra_section(chart, bundles, broad=bool(life_overview))
         if nak_text:
             sections.append(nak_text)
 
+    # Arudha Lagna (public image) — a DISTINCT signal from house strength: the perceived
+    # standing/affluence/public face. Fires for image-relevant topics and life readings,
+    # NOT where public image is noise (health, children, education, spirituality).
+    _AL_TOPICS = {"career", "profession", "job", "business", "wealth", "finance", "money",
+                  "income", "marriage", "fame", "reputation", "status", "politics",
+                  "government", "self"}
+    if chart and (life_overview or any(getattr(b, "topic", "") in _AL_TOPICS for b in bundles)):
+        from services.arudha_analysis import build_arudha_reading, format_arudha_for_prompt
+        al_text = format_arudha_for_prompt(build_arudha_reading(chart))
+        if al_text:
+            sections.append(al_text)
+
+    # Bhrigu Bindu (destiny point) — for whole-life / broad-direction readings.
+    if chart and life_overview:
+        from services.special_points import bhrigu_bindu, format_bhrigu_bindu_for_prompt
+        bb_text = format_bhrigu_bindu_for_prompt(bhrigu_bindu(chart))
+        if bb_text:
+            sections.append(bb_text)
+
+    # Karakamsha (soul purpose) — for purpose/spirituality topics and whole-life readings.
+    _PURPOSE_TOPICS = {"spirituality", "moksha", "purpose", "dharma", "general", "self"}
+    if chart and (life_overview or any(getattr(b, "topic", "") in _PURPOSE_TOPICS for b in bundles)):
+        from services.karakamsha import build_karakamsha, format_karakamsha_for_prompt
+        ks_text = format_karakamsha_for_prompt(build_karakamsha(chart))
+        if ks_text:
+            sections.append(ks_text)
+
     # (Natal chart is already at the top as the authoritative block.)
 
-    # Deterministic rule engine facts
+    # Deterministic rule engine facts — relevance-gated: the topic's significators (karakas +
+    # factor planets) get divisional-strength/avastha detail on a focused question; a broad
+    # reading shows all standouts.
     if rule_results:
-        sections.append(format_rule_result_for_prompt(rule_results))
+        focus_planets: set[str] = set()
+        for b in bundles:
+            sig = getattr(b, "significators", None)
+            if sig:
+                focus_planets.update(getattr(sig, "karaka_planets", []) or [])
+                focus_planets.update(f.planet for f in (getattr(sig, "factors", []) or []))
+        sections.append(format_rule_result_for_prompt(
+            rule_results, broad=bool(life_overview), focus_planets=focus_planets))
 
     # Fallback: no topic bundles (e.g. no chart) — show raw KB chunks
     if not bundles and chunks:
