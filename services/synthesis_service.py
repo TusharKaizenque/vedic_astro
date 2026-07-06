@@ -15,17 +15,35 @@ _ERR_LIMIT = ("\n\nThe astrology AI service has reached its daily usage limit. "
               "generated right now — please try again later.")
 ERROR_MARKERS = (_ERR_GENERIC, _ERR_LIMIT)
 
+# Set True by stream_response whenever a reading was produced by a degraded-tier model
+# (trimmed prompt / small model). Read by the router for telemetry; reset per call.
+last_degraded: bool = False
+
+# Low temperature: the verdict and chart facts are deterministic, so we want a faithful,
+# repeatable narration — NOT creative variation. High temp was the main reason re-asking
+# the same question produced different (and drifting) answers.
+_SCRIBE_TEMPERATURE = 0.35
+
 
 def is_error_reply(text: str) -> bool:
     """True if the streamed text ended in a synthesis-failure sentinel (don't persist it)."""
     return any(text.rstrip().endswith(m.rstrip()) for m in ERROR_MARKERS)
 
 
+def _model_kwargs(model: str) -> dict:
+    """Per-model extras. gpt-oss-* on Groq are reasoning models: pin the effort so latency
+    stays predictable (their answer still streams via delta.content; reasoning is separate)."""
+    if "gpt-oss" in model:
+        return {"reasoning_effort": settings.gpt_oss_reasoning_effort}
+    return {}
+
+
 async def _stream_with_model(
     messages: list[dict], model: str, max_tokens: int = 2400
 ) -> AsyncGenerator[str, None]:
     stream = await get_llm_client().chat.completions.create(
-        model=model, messages=messages, temperature=0.72, max_tokens=max_tokens, stream=True,
+        model=model, messages=messages, temperature=_SCRIBE_TEMPERATURE,
+        max_tokens=max_tokens, stream=True, **_model_kwargs(model),
     )
     async for chunk in stream:
         content = chunk.choices[0].delta.content
@@ -64,47 +82,71 @@ def _trim_messages(messages: list[dict], max_input_tokens: int) -> list[dict]:
     return trimmed
 
 
-async def stream_response(messages: list[dict]) -> AsyncGenerator[str, None]:
-    """Stream the synthesis. If the primary model is rate-limited, fall back to the
-    smaller/faster model (separate quota bucket) so the reading still completes."""
+def _fallback_chain() -> list[tuple[str, int, bool]]:
+    """(model, max_tokens, trim_prompt) attempts in order. The mid-chain fallback is a
+    same-tier model in a SEPARATE provider quota bucket (full prompt, full quality); only
+    the last resort is the small model with a trimmed prompt."""
     primary = settings.openai_synthesis_model
-    fallback = settings.openai_reasoning_model  # e.g. llama-3.1-8b-instant — separate TPD
+    chain: list[tuple[str, int, bool]] = [(primary, 2400, False)]
+    mid = settings.openai_fallback_model
+    if mid and mid != primary:
+        chain.append((mid, 2400, False))
+    small = settings.openai_reasoning_model
+    if small and small not in {m for m, _, _ in chain}:
+        chain.append((small, 1500, True))
+    return chain
 
-    emitted = False
-    try:
-        async for token in _stream_with_model(messages, primary):
-            emitted = True
-            yield token
-        return
-    except Exception as exc:
-        logger.warning("Primary synthesis model '%s' failed: %s", primary, exc)
-        # Don't restart on the fallback if we already streamed part of an answer
-        # (would duplicate text); only fall back on a clean rate-limit before output.
-        if emitted or not (_is_rate_limit(exc) and fallback and fallback != primary):
-            yield _ERR_GENERIC
+
+async def stream_response(messages: list[dict]) -> AsyncGenerator[str, None]:
+    """Stream the synthesis through the fallback chain: primary -> same-tier model in a
+    separate quota bucket -> small model with a trimmed prompt. Sets `last_degraded` when
+    anything below the primary produced the reading, so the router can log/flag it."""
+    global last_degraded
+    last_degraded = False
+    chain = _fallback_chain()
+    last_exc: Exception | None = None
+    for tier, (model, max_tokens, trim) in enumerate(chain):
+        msgs = _trim_messages(messages, 3800) if trim else messages
+        emitted = False
+        try:
+            async for token in _stream_with_model(msgs, model, max_tokens):
+                emitted = True
+                yield token
+            last_degraded = tier > 0
+            if last_degraded:
+                logger.warning("Reading produced by fallback tier %d (%s)", tier, model)
             return
-
-    # Primary was rate-limited — retry once on the fallback model. The fallback (8b) has a
-    # tight per-minute token cap, so trim the prompt to fit and cap output accordingly,
-    # otherwise the fallback 413s on large prompts and the reading never completes.
-    try:
-        logger.info("Retrying synthesis on fallback model '%s'", fallback)
-        fb_messages = _trim_messages(messages, max_input_tokens=3800)
-        async for token in _stream_with_model(fb_messages, fallback, max_tokens=1500):
-            yield token
-    except Exception as exc:
-        logger.exception("Fallback synthesis also failed")
-        if _is_rate_limit(exc):
-            yield _ERR_LIMIT
-        else:
-            yield _ERR_GENERIC
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Synthesis model '%s' failed: %s", model, exc)
+            # Don't switch models mid-answer (would duplicate text); only fall through on a
+            # clean failure before any output.
+            if emitted:
+                yield _ERR_GENERIC
+                return
+    if last_exc is not None and _is_rate_limit(last_exc):
+        yield _ERR_LIMIT
+    else:
+        yield _ERR_GENERIC
 
 
 async def generate_response(messages: list[dict]) -> str:
+    """One-shot auxiliary completion (classification, memory extraction, summaries)."""
+    model = settings.openai_classifier_model
     response = await get_llm_client().chat.completions.create(
-        model=settings.openai_classifier_model,
-        messages=messages,
-        temperature=0.3,
-        max_tokens=800,
+        model=model, messages=messages, temperature=0.3, max_tokens=800,
+        **_model_kwargs(model),
+    )
+    return response.choices[0].message.content or ""
+
+
+async def generate_checked(messages: list[dict], max_tokens: int = 600) -> str:
+    """Completion on the cheap CHECKER model (own quota bucket) — used by quality gates
+    (faithfulness corrections, coverage addenda, judge passes) so they keep working even
+    when the narrator bucket is exhausted. Falls back to the classifier model if unset."""
+    model = settings.openai_checker_model or settings.openai_classifier_model
+    response = await get_llm_client().chat.completions.create(
+        model=model, messages=messages, temperature=0.2, max_tokens=max_tokens,
+        **_model_kwargs(model),
     )
     return response.choices[0].message.content or ""

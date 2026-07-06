@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     openai_synthesis_model: str = "gpt-4o"
     openai_classifier_model: str = "gpt-4o-mini"
     openai_reasoning_model: str = "gpt-4o-mini"
+    # Mid-chain fallback: same-quality-tier model in a SEPARATE provider quota bucket, tried
+    # before degrading to the small reasoning model with a trimmed prompt.
+    openai_fallback_model: str = ""
+    # Cheap model for auxiliary quality passes (faithfulness addenda, coverage, LLM-judge).
+    # Its own quota bucket, so quality gates keep working when the narrator bucket is dry.
+    openai_checker_model: str = ""
+    # Reasoning effort for gpt-oss-* models on Groq ("low" keeps time-to-first-token snappy).
+    gpt_oss_reasoning_effort: str = "low"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = 1536
     jina_api_key: str = ""
@@ -34,7 +42,10 @@ class Settings(BaseSettings):
     max_retrieval_chunks: int = 8
     max_conversation_turns: int = 4
     max_session_summaries: int = 5
-    prompt_token_budget: int = 4000
+    # The narrator models have 128k contexts; this budget is a Groq TPM/latency tuning choice.
+    # 6000 leaves room for the depth blocks AND a guaranteed personalization + history floor
+    # (the old 4000 silently zeroed conversation history on every substantive reading).
+    prompt_token_budget: int = 6000
     # Comma-separated allowed CORS origins. "*" is permitted only without credentials
     # (browsers reject wildcard-with-credentials); pin real origins in production.
     cors_allow_origins: str = "*"
