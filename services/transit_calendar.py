@@ -30,7 +30,12 @@ logger = logging.getLogger(__name__)
 # Ujjain — the classical Indian reference meridian. Sign-level positions of Jupiter/Saturn
 # do not depend on the observer's location.
 _REF_LAT, _REF_LON = 23.1765, 75.7885
-_MAX_FETCH_PER_REQUEST = 12
+_MAX_FETCH_PER_REQUEST = 6
+# Double-transit month precision only matters for the NEAR future: beyond this horizon
+# the dasha window alone is the honest answer, and fetching 12+ far-future months per
+# question tripped Prokerala's 429 rate limit (which then broke the same request's
+# user-facing gochara fetch).
+_MAX_HORIZON_MONTHS = 72
 
 _JUP_DRISHTI = (0, 4, 6, 8)     # offsets from own sign: 1st, 5th, 7th, 9th
 _SAT_DRISHTI = (0, 2, 6, 9)     # 1st, 3rd, 7th, 10th
@@ -78,13 +83,17 @@ async def sign_calendar(months: list[str]) -> dict[str, dict[str, str]]:
             )
             positions = parse_transit_positions(raw)
             if not positions:
-                continue
+                # Empty result usually means the API refused (rate limit) — stop
+                # hammering; the cache fills lazily across future requests instead.
+                logger.warning("Transit calendar: empty fetch for %s — stopping batch", month)
+                break
             await _collection().update_one(
                 {"month": month}, {"$set": {"positions": positions}}, upsert=True
             )
             result[month] = positions
         except Exception:
-            logger.exception("Transit calendar fetch failed for %s", month)
+            logger.exception("Transit calendar fetch failed for %s — stopping batch", month)
+            break
     return result
 
 
@@ -154,7 +163,12 @@ async def double_transit_note(
     best = max(windows, key=lambda w: w.score)
     start = max(best.start or now, now)
     end = best.end or start
-    months = month_range(start, end, cap=36)
+    # Skip far-future windows entirely: month-level double-transit precision a decade
+    # out is astrologically meaningless and burns API quota.
+    months_ahead = (start.year - now.year) * 12 + (start.month - now.month)
+    if months_ahead > _MAX_HORIZON_MONTHS:
+        return ""
+    months = month_range(start, end, cap=24)
     calendar = await sign_calendar(months)
     if not calendar:
         return ""
