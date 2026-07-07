@@ -17,6 +17,7 @@ Sign-level aspects used (whole-sign, classical):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -75,7 +76,9 @@ async def sign_calendar(months: list[str]) -> dict[str, dict[str, str]]:
         logger.exception("Transit calendar read failed")
         return result
     missing = [m for m in months if m not in result][:_MAX_FETCH_PER_REQUEST]
-    for month in missing:
+    for i, month in enumerate(missing):
+        if i:
+            await asyncio.sleep(0.7)   # pace the batch under Prokerala's per-minute limit
         try:
             y, mo = int(month[:4]), int(month[5:7])
             raw = await chart_service.fetch_transit_positions(
