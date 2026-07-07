@@ -421,7 +421,10 @@ async def chat(user_id: str, request: ChatRequest):
             if full_response and not synthesis_failed and chart is not None:
                 _q_issues = reading_quality.quality_issues(
                     full_response,
-                    full_reading=bool(topic_bundles or life_overview_text),
+                    # Short follow-ups ("tell me more") legitimately skip the two-section
+                    # format — don't count them as missing-header violations.
+                    full_reading=bool(topic_bundles or life_overview_text)
+                    and not intent_classifier.is_continuation(request.message),
                     timing_expected=timing_lead,
                 )
                 if _q_issues:
