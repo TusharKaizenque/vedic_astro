@@ -129,6 +129,26 @@
     padding: 7px 12px; border-radius: 20px; font-size: 12.5px; cursor: pointer; }
   .suggest button:hover { border-color: var(--accent2); }
 
+  #modeBar {
+    border-top: 1px solid var(--line); background: var(--panel2);
+    padding: 6px 20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  }
+  #modeBar .swlabel { font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  #modeBar .swhint { font-size: 11.5px; color: var(--muted); opacity: .75; margin-right: auto; }
+  .switch { position: relative; display: inline-block; width: 38px; height: 21px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .slider {
+    position: absolute; inset: 0; cursor: pointer; border-radius: 21px;
+    background: #d8cdb0; transition: background .2s;
+  }
+  .switch .slider:before {
+    content: ""; position: absolute; height: 15px; width: 15px; left: 3px; top: 3px;
+    border-radius: 50%; background: #fffdf8; transition: transform .2s;
+    box-shadow: 0 1px 3px rgba(52,47,35,.3);
+  }
+  .switch input:checked + .slider { background: var(--accent2); }
+  .switch input:checked + .slider:before { transform: translateX(17px); }
+  #modeBar.sp-on .swlabel { color: var(--accent); font-weight: 600; }
   #composer { border-top: 1px solid var(--line); padding: 14px 20px; display: flex; gap: 10px; background: var(--panel); }
   #composer textarea {
     flex: 1; resize: none; height: 46px; max-height: 140px; padding: 12px 14px; background: var(--bg);
@@ -257,6 +277,14 @@
 
   <section id="chat">
     <div id="messages"></div>
+    <div id="modeBar">
+      <span class="swhint" id="spHint"></span>
+      <span class="swlabel" id="spLabel">SP timing mode</span>
+      <label class="switch" title="Shukla-Pal Event Occurrence Chance: deterministic dasha + transit scoring with an explicit probability for the most likely month">
+        <input type="checkbox" id="spToggle" />
+        <span class="slider"></span>
+      </label>
+    </div>
     <div id="composer">
       <textarea id="input" placeholder="Ask about your life, career, marriage, timing…" disabled></textarea>
       <button id="sendBtn" disabled>Send</button>
@@ -646,7 +674,7 @@ async function sendMessage() {
   try {
     const r = await fetch(API + "/api/v1/chat/" + S.userId, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, session_id: S.sessionId })
+      body: JSON.stringify({ message: text, session_id: S.sessionId, sp_mode: !!S.spMode })
     });
     if (!r.ok || !r.body) throw new Error("Request failed (" + r.status + ")");
     const reader = r.body.getReader(); const dec = new TextDecoder();
@@ -698,6 +726,18 @@ $("input").addEventListener("keydown", e => {
 $("input").addEventListener("input", function () {
   this.style.height = "46px"; this.style.height = Math.min(this.scrollHeight, 140) + "px";
 });
+
+// SP timing mode toggle — persisted per browser; sends sp_mode with every chat request.
+function renderSpMode() {
+  $("spToggle").checked = !!S.spMode;
+  $("modeBar").classList.toggle("sp-on", !!S.spMode);
+  $("spHint").textContent = S.spMode
+    ? "SP mode on: answers lead with the highest-probability month and its EOC %"
+    : "";
+}
+$("spToggle").onchange = () => { S.spMode = $("spToggle").checked; save(); renderSpMode(); };
+$("spLabel").onclick = () => { S.spMode = !S.spMode; save(); renderSpMode(); };
+renderSpMode();
 
 // ---------- boot ----------
 (async function init() {
