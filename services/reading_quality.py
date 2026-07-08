@@ -49,6 +49,9 @@ _SECTION2 = "**The astrology behind this**"
 # whole unicode dash family, e.g. U+2011 in "inward‑seeking".)
 _PAUSE_DASHES = re.compile(r"\s*[—―]\s*")     # — ―
 _JOIN_DASHES = re.compile(r"[‐‑‒–−]")  # ‐ ‑ ‒ – −
+# Exotic spaces render as '?' or tofu in many clients (the gpt-oss fallback emits
+# U+202F narrow no-break between month and year, e.g. "May 2031") — plain space.
+_ODD_SPACES = re.compile("[     ]")
 
 
 def sanitize_style(text: str) -> str:
@@ -59,7 +62,8 @@ def sanitize_style(text: str) -> str:
     if not text:
         return text
     text = _PAUSE_DASHES.sub(", ", text)
-    return _JOIN_DASHES.sub("-", text)
+    text = _JOIN_DASHES.sub("-", text)
+    return _ODD_SPACES.sub(" ", text)
 
 
 def quality_issues(text: str, *, full_reading: bool = True,

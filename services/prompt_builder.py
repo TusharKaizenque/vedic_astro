@@ -151,6 +151,7 @@ def build(
     placement: str = "",
     remedies: str = "",
     postdictions: str = "",
+    sp_timing: str = "",
 ) -> list[dict]:
     budget = settings.prompt_token_budget
     sections = []
@@ -179,8 +180,25 @@ def build(
     # chart (high priority) and overrides the default description-first SECTION 1 ordering, so
     # the reading opens with the date instead of burying it under "your marriage will be warm…".
     _timing_present = bool(marriage_timing or wealth_timing or career_timing or generic_timing
-                           or future_dasha or transit_report is not None)
-    if timing_lead and _timing_present:
+                           or sp_timing or future_dasha or transit_report is not None)
+    # SP mode (user-selected): the SP scores ARE the answer — this directive outranks the
+    # per-topic timing answer-modes below (their data blocks remain as secondary context).
+    if sp_timing:
+        sections.append(
+            "[ANSWER MODE: SP TIMING — THE USER SELECTED THIS SCORING MODE]\n"
+            "The user explicitly asked for the SP (Shukla-Pal) Event Occurrence Chance "
+            "scoring. LEAD the answer with the highest-EOC month(s) from the [SP TIMING] "
+            "block: name the month(s), quote the EOC percentage(s) explicitly, and say "
+            "which dasha window they sit in. Explain in one plain sentence what drove the "
+            "score (dasha promise x/4 and the transit hits, in plain words). If other "
+            "timing blocks suggest a different window, present the SP result FIRST as the "
+            "primary answer and mention the strongest alternative window briefly after. "
+            "If no month clears 65%, say the probability is moderate and name the best "
+            "available month with its percentage. Close with the technical case under "
+            "'**The astrology behind this**' as usual."
+        )
+        sections.append(sp_timing)
+    if timing_lead and _timing_present and not sp_timing:
         sections.append(
             "[ANSWER MODE: TIMING — ANSWER THE 'WHEN' FIRST]\n"
             "The user asked a TIMING question (when / what time / how long until / what age). "
@@ -264,14 +282,15 @@ def build(
     # Marriage-timing question → the WHEN must lead. Directive + timing data come BEFORE the
     # spouse profile so the model answers timing first instead of burying it in a description.
     if marriage_timing:
-        sections.append(
-            "[ANSWER MODE: MARRIAGE TIMING]\n"
-            "The user is asking WHEN marriage is likely. LEAD the answer with the most likely "
-            "window from the [MARRIAGE TIMING] block — give its date range and explain WHY (the "
-            "activating dasha significators), framed as a window of months (not an exact date). "
-            "Then briefly note the next one or two supporting windows. Describe the spouse in only "
-            "a sentence or two — this question is about TIMING, not description."
-        )
+        if not sp_timing:   # in SP mode the SP directive owns the lead; data stays as context
+            sections.append(
+                "[ANSWER MODE: MARRIAGE TIMING]\n"
+                "The user is asking WHEN marriage is likely. LEAD the answer with the most likely "
+                "window from the [MARRIAGE TIMING] block — give its date range and explain WHY (the "
+                "activating dasha significators), framed as a window of months (not an exact date). "
+                "Then briefly note the next one or two supporting windows. Describe the spouse in only "
+                "a sentence or two — this question is about TIMING, not description."
+            )
         sections.append(marriage_timing)
 
     # Deep, multi-factor spouse portrait — primary for "what is my spouse like", secondary

@@ -13,6 +13,9 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=10_000)
     session_id: str = Field(min_length=1, max_length=200)
+    # SP mode — opt-in Shukla-Pal Event Occurrence Chance timing (also togglable by
+    # writing "sp mode" / "[sp]" in the message itself, for clients without the flag).
+    sp_mode: bool = False
 
 
 class ChatResponse(BaseModel):

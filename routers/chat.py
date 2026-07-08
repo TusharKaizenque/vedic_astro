@@ -22,7 +22,8 @@ from services.marriage_timing import build_marriage_timing, format_marriage_timi
 from services.wealth_timing import build_wealth_timing, format_wealth_timing_for_prompt
 from services.career_timing import build_career_timing, format_career_timing_for_prompt
 from services import (
-    placement_focus, postdiction, reading_quality, remedies, topic_timing, transit_calendar,
+    placement_focus, postdiction, reading_quality, remedies, sp_timing, topic_timing,
+    transit_calendar,
 )
 from services.transit_engine import (
     gochara_report, parse_transit_positions, resolve_transit_date,
@@ -135,8 +136,13 @@ async def chat(user_id: str, request: ChatRequest):
             wealth_timing_text = ""
             career_timing_text = ""
             generic_timing_text = ""
+            sp_timing_text = ""
             placement_text = ""
             remedies_text = ""
+            # SP mode toggle: explicit request flag OR an "sp mode"/"[sp]" token in the
+            # message. Opt-in only — it adds the Shukla-Pal EOC scoring block on top of
+            # (not instead of) the normal deterministic pipeline.
+            _sp_mode = request.sp_mode or sp_timing.is_sp_request(request.message)
             # A pure continuation ("tell me more") carries no framing of its own — resolve the
             # answer mode against the substantive question it continues, so the reading doesn't
             # silently flip from descriptive/overview back to a default verdict on a follow-up.
@@ -301,6 +307,22 @@ async def chat(user_id: str, request: ChatRequest):
                                 _pending_predictions.append(
                                     (_t, _best_window_statement(_g_windows)))
                         break
+                # SP MODE (opt-in): Shukla-Pal Event Occurrence Chance — dasha promise x/4
+                # times transit promise y/11 with the 65/35 weighting. Runs for the first
+                # topic that has a house mapping; overview questions are excluded (SP is a
+                # single-event timing technique, not a life-reading one).
+                if _sp_mode and not _overview:
+                    for _b in topic_bundles:
+                        if _b.topic not in TOPIC_HOUSE_MAP:
+                            continue
+                        try:
+                            _sp_result = await sp_timing.build_sp_timing(
+                                chart, rules, _b.topic, _now
+                            )
+                            sp_timing_text = sp_timing.format_sp_for_prompt(_sp_result)
+                        except Exception:
+                            logger.exception("SP timing failed for topic %s", _b.topic)
+                        break
                 # Asked-about placements ("what does my Saturn / 10th house mean") get a
                 # dedicated dossier — these questions used to collapse into a generic
                 # topic reading that often never mentioned the asked-about planet.
@@ -356,7 +378,7 @@ async def chat(user_id: str, request: ChatRequest):
                 life_overview_text, spouse_text, marriage_timing_text, wealth_timing_text,
                 career_timing_text, timing_lead, generic_timing=generic_timing_text,
                 predictions=predictions, placement=placement_text, remedies=remedies_text,
-                postdictions=postdiction_text,
+                postdictions=postdiction_text, sp_timing=sp_timing_text,
             )
             async for token in synthesis_service.stream_response(messages):
                 # Deterministic style contract (no em/en dashes) enforced in code — the
@@ -455,6 +477,24 @@ async def chat(user_id: str, request: ChatRequest):
                         _spawn(memory_service.save_prediction(
                             user_id, _topic, _stmt, request.message))
     return EventSourceResponse(event_generator())
+
+
+@router.get("/{user_id}/sp-timing/{topic}")
+async def sp_timing_debug(user_id: str, topic: str):
+    """Raw Shukla-Pal scores for a topic — the inspection endpoint for testing SP mode.
+    Returns every scored window with its dasha-promise reasons and EOC-scored months."""
+    from dataclasses import asdict
+    chart = await chart_service.get_chart(user_id)
+    if chart is None:
+        return {"error": "No chart found for this user."}
+    if topic not in TOPIC_HOUSE_MAP:
+        return {"error": f"Unknown topic '{topic}'.",
+                "known_topics": sorted(TOPIC_HOUSE_MAP)}
+    rules = run_rule_engine(chart)
+    result = await sp_timing.build_sp_timing(
+        chart, rules, topic, datetime.now(timezone.utc)
+    )
+    return asdict(result) if result else {"error": "No scorable windows."}
 
 
 @router.post("/{user_id}/session/end")
